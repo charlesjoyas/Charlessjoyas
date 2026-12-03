@@ -3166,7 +3166,7 @@
       </div>
       <form id="edit-supplier-credit-form" onsubmit="app.saveEditedSupplierCredit(event)">
         <div class="modal-body" style="padding:1.25rem;">
-          <input type="hidden" id="edit-sc-id"><div class="form-group"><label for="edit-sc-reason">Motivo y soporte (este ajuste no registra dinero)</label><input id="edit-sc-reason" class="form-control" required></div>
+          <input type="hidden" id="edit-sc-id"><div class="form-group"><label for="edit-sc-reason">Motivo y soporte (este ajuste no registra dinero)</label><input id="edit-sc-reason" class="form-control" placeholder="Opcional: motivo del ajuste"></div>
           <div class="form-group" style="margin-bottom:0.85rem;">
             <label class="form-label" style="font-weight:700; font-size:0.78rem;">Proveedor</label>
             <input type="text" id="edit-sc-supplier" class="form-control" readonly style="font-weight:700; background:var(--canvas-bg);">
@@ -3185,15 +3185,18 @@
           <div style="display:grid; grid-template-columns: 1fr; gap:0.8rem;">
             <div class="form-group" style="margin:0;">
               <label class="form-label" style="font-weight:700; font-size:0.78rem;">Total Facturado Acumulado ($)</label>
-              <input type="number" step="1" min="0" id="edit-sc-total-owed" readonly class="form-control" style="font-weight:700;" required oninput="app.onEditSCTotalOrPaidChange('total')">
+              <input type="number" step="any" min="0" id="edit-sc-total-owed" readonly class="form-control" style="font-weight:700;" required oninput="app.onEditSCTotalOrPaidChange('total')">
             </div>
             <div class="form-group" style="margin:0;">
               <label class="form-label" style="font-weight:700; font-size:0.78rem; color:var(--emerald-text, #059669);">Total Abonado / Pagado ($)</label>
-              <input type="number" step="1" min="0" id="edit-sc-paid-amount" readonly class="form-control" style="font-weight:700; color:var(--emerald-text, #059669);" required oninput="app.onEditSCTotalOrPaidChange('paid')">
+              <input type="number" step="any" min="0" id="edit-sc-paid-amount" readonly class="form-control" style="font-weight:700; color:var(--emerald-text, #059669);" required oninput="app.onEditSCTotalOrPaidChange('paid')">
             </div>
             <div class="form-group" style="margin:0;">
               <label class="form-label" style="font-weight:800; font-size:0.82rem; color:var(--rose-text, #e11d48);">Saldo Pendiente Real que se Debe ($)</label>
-              <input type="number" step="1" min="0" id="edit-sc-pending-amount" class="form-control" style="font-weight:800; font-size:1rem; color:var(--rose-text, #e11d48);" required oninput="app.onEditSCTotalOrPaidChange('pending')">
+              <div style="display:flex; gap:0.5rem; align-items:center;">
+                <input type="number" step="any" min="0" id="edit-sc-pending-amount" class="form-control" style="font-weight:800; font-size:1rem; color:var(--rose-text, #e11d48); flex:1;" required oninput="app.onEditSCTotalOrPaidChange('pending')">
+                <button type="button" class="btn btn-secondary text-xs" style="font-weight:700; white-space:nowrap; padding:0.55rem 0.75rem; color:var(--rose-text, #e11d48);" onclick="app.setEditSCPendingZero()">🧹 Dejar en $0</button>
+              </div>
             </div>
           </div>
         </div>
@@ -5133,7 +5136,11 @@
               <div class="form-group" style="margin-bottom: 0.85rem;">
                 <label class="form-label" style="font-size: 0.8rem; font-weight: 700; color: var(--text-main); margin-bottom: 0.3rem;">Saldo pendiente</label>
                 <input type="text" id="edit-supp-pending-balance" class="form-input" placeholder="0" readonly aria-describedby="edit-supp-balance-help">
-                <small id="edit-supp-balance-help" style="color:var(--text-muted);">Solo consulta. El saldo se modifica mediante abonos o ajustes documentados.</small>
+                <small id="edit-supp-balance-help" style="color:var(--text-muted); display:block; margin-bottom:0.4rem;">Solo consulta al editar datos del proveedor. Usa estos botones para ajustar o dejar la deuda en $0:</small>
+                <div style="display:flex; gap:0.45rem; flex-wrap:wrap;">
+                  <button type="button" class="btn btn-secondary text-xs" style="font-weight:700; padding:4px 10px;" onclick="app.openEditSupplierDebtFromModal()">⚖️ Editar Saldo</button>
+                  <button type="button" class="btn btn-secondary text-xs" style="font-weight:700; padding:4px 10px; color:var(--rose-text, #e11d48);" onclick="app.zeroSupplierDebtFromModal()">🧹 Dejar deuda en $0</button>
+                </div>
               </div>
               <div class="form-group" style="margin-top: 0.75rem;">
                 <label style="display: inline-flex; align-items: center; gap: 0.6rem; cursor: pointer; font-size: 0.9rem; font-weight: 600; color: var(--text-main);">

@@ -83,7 +83,7 @@ class NexusApp {
       'deleteSupplier', 'deleteProfile', 'deletePaymethod', 'deleteExpense', 'deleteService', 'deleteCategory',
       'deleteAsset', 'deletePurchaseOrder', 'deleteAbonoCompra', 'submitAbono', 'deleteAccountAdjustment',
       'submitAccountAdjustment', 'revertSale', 'markPurchaseAsPaid', 'saveEditedPurchaseOrder',
-      'saveEditedSupplierCredit', 'deleteProduct', 'submitCashShiftOpen', 'finalizeCashClose',
+      'saveEditedSupplierCredit', 'zeroSupplierDebtFromModal', 'deleteProduct', 'submitCashShiftOpen', 'finalizeCashClose',
       'promptSetProductPrice', 'saveMetalRates', 'processPaymentSuccess', 'deleteSupplierCredit'];
     names.forEach(name => {
       const original = this[name].bind(this);
@@ -5975,10 +5975,11 @@ class NexusApp {
   }
 
   async deleteSupplierCredit(id) {
-    if(!this.isAdminUser()||!this.canPerformAction('edit','supplier_payment'))return this.blockUnsafeOperation('Tu perfil no permite ajustar obligaciones.');
-    if(!confirm('Ajustar esta deuda a cero NO registra un pago ni modifica caja o bancos. Se conservará el ajuste y su motivo en auditoría. ¿Confirmas que la obligación debe cancelarse?'))return;
-    const reason=prompt('Motivo y soporte del ajuste de deuda:');if(!reason)return;
-    await this.executeFinancialOperation('adjustSupplierDebt',{creditId:id,pendingAmount:0,reason});this.showToast('Obligación ajustada sin inventar pagos ni egresos.','success');
+    if(!this.isAdminUser())return this.blockUnsafeOperation('Tu perfil no permite ajustar obligaciones.');
+    if(!confirm('Ajustar esta deuda a cero NO registra un pago ni modifica caja o bancos. Se conservará el ajuste en auditoría. ¿Confirmas que la obligación debe quedar en $0?'))return;
+    const raw=prompt('Motivo del ajuste de deuda (opcional):','');if(raw===null)return;
+    const reason=raw.trim()||'Deuda dejada en cero por administrador';
+    await this.executeFinancialOperation('adjustSupplierDebt',{creditId:id,pendingAmount:0,reason});this.showToast('Deuda del proveedor dejada en $0.','success');
   }
 
   initCharts() {
@@ -10665,9 +10666,9 @@ class NexusApp {
     const pendingHint = document.getElementById('edit-sc-pos-pending-hint');
     if (pendingHint) pendingHint.innerText = this.formatCurrency(posPending);
 
-    const currentTotalOwed = Math.round(Number(cp.totalOwed) || 0);
-    const currentPending = Math.round(Number(cp.pendingAmount) || 0);
-    const currentPaid = Math.round(Number(cp.paidAmount) || 0);
+    const currentTotalOwed = NexusLedger.money(Number(cp.totalOwed) || 0);
+    const currentPending = NexusLedger.money(Number(cp.pendingAmount) || 0);
+    const currentPaid = NexusLedger.money(Number(cp.paidAmount) || 0);
     const reason=document.getElementById('edit-sc-reason');if(reason)reason.value='';
 
     document.getElementById('edit-sc-total-owed').value = currentTotalOwed;
@@ -10681,15 +10682,66 @@ class NexusApp {
 
   onEditSCTotalOrPaidChange() {
     const cp=this.data.supplierCredits.find(c=>c.id===document.getElementById('edit-sc-id')?.value);if(!cp)return;
-    const pending=Number(document.getElementById('edit-sc-pending-amount')?.value)||0;
-    document.getElementById('edit-sc-paid-amount').value=cp.paidAmount||0;
-    document.getElementById('edit-sc-total-owed').value=Number(cp.paidAmount||0)+pending;
+    const pending=Math.max(0, Number(document.getElementById('edit-sc-pending-amount')?.value)||0);
+    const paid=NexusLedger.money(Number(cp.paidAmount)||0);
+    document.getElementById('edit-sc-paid-amount').value=paid;
+    document.getElementById('edit-sc-total-owed').value=NexusLedger.money(paid+pending);
+  }
+
+  setEditSCPendingZero() {
+    const pendingEl = document.getElementById('edit-sc-pending-amount');
+    if (pendingEl) pendingEl.value = 0;
+    this.onEditSCTotalOrPaidChange('pending');
   }
 
   async saveEditedSupplierCredit(event) {
     event?.preventDefault();const id=document.getElementById('edit-sc-id')?.value;
-    const reason=document.getElementById('edit-sc-reason')?.value?.trim();if(!reason)throw new Error('Indica el soporte del ajuste de obligación.');
+    const reason=document.getElementById('edit-sc-reason')?.value?.trim()||'Ajuste manual de saldo de proveedor';
     await this.executeFinancialOperation('adjustSupplierDebt',{creditId:id,pendingAmount:Number(document.getElementById('edit-sc-pending-amount')?.value),reason});this.closeModal('edit-supplier-credit-modal');this.showToast('Deuda ajustada sin registrar pagos ni movimientos de dinero.','success');
+  }
+
+  openEditSupplierDebtFromModal() {
+    const suppId = document.getElementById('edit-supp-id')?.value;
+    const supp = (this.data.suppliers || []).find(s => s.id === suppId);
+    if (!supp) return;
+    const credits = (this.data.supplierCredits || []).filter(c =>
+      (c.supplierId && c.supplierId === supp.id) || NexusLedger.norm(c.supplier) === NexusLedger.norm(supp.name)
+    );
+    const target = credits.find(c => Number(c.pendingAmount) > 0) || credits[0];
+    if (!target) {
+      this.showToast(`No hay registros de crédito para ${supp.name}.`, 'info');
+      return;
+    }
+    this.closeModal('edit-supplier-modal');
+    this.openEditSupplierCreditModal(target.id);
+  }
+
+  async zeroSupplierDebtFromModal() {
+    if (!this.isAdminUser()) {
+      this.showToast('Acceso Denegado: Solo Administradores pueden ajustar saldos de proveedores.', 'danger');
+      return;
+    }
+    const suppId = document.getElementById('edit-supp-id')?.value;
+    const supp = (this.data.suppliers || []).find(s => s.id === suppId);
+    if (!supp) return;
+    const pendingCredits = (this.data.supplierCredits || []).filter(c =>
+      ((c.supplierId && c.supplierId === supp.id) || NexusLedger.norm(c.supplier) === NexusLedger.norm(supp.name)) &&
+      Number(c.pendingAmount) > 0.005
+    );
+    if (!pendingCredits.length) {
+      this.showToast(`${supp.name} ya tiene su deuda en $0.`, 'info');
+      return;
+    }
+    if (!confirm(`¿Dejar en $0 la deuda de ${supp.name} (${pendingCredits.length} crédito(s) pendiente(s)) sin registrar movimiento de caja/bancos?`)) return;
+    for (const cp of pendingCredits) {
+      await this.executeFinancialOperation('adjustSupplierDebt', {
+        creditId: cp.id,
+        pendingAmount: 0,
+        reason: 'Deuda dejada en cero desde proveedores'
+      });
+    }
+    this.closeModal('edit-supplier-modal');
+    this.showToast(`Deuda de ${supp.name} dejada en $0.`, 'success');
   }
 
   renderInvServiciosTable() {

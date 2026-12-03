@@ -301,3 +301,102 @@ test('editPurchase changing supplier and refunding a partial payment credits the
   assert.equal(res.state.suppliers.find(x => x.name === 'Proveedor Uno').creditBalance, 0);
   assert.equal(res.state.suppliers.find(x => x.name === 'Proveedor Dos').creditBalance, 400000);
 });
+
+test('adjustSupplierDebt zeroes orphan supplier credit (not in suppliers directory) and marks linked POs Ajustado', () => {
+  const s = seed();
+  s.purchases = [{
+    id: 'OC-ORPHAN-1',
+    supplier: 'Proveedor General',
+    productId: 'PRD-1',
+    productSku: '100',
+    quantity: 1,
+    unitCost: 414150,
+    total: 414150,
+    paidAmount: 0,
+    status: 'Recibido',
+    paymentStatus: 'Pendiente',
+    date: '2026-12-01'
+  }];
+  s.supplierCredits = [{
+    id: 'CP-009',
+    supplier: 'Proveedor General',
+    supplierId: '',
+    totalOwed: 3414150,
+    paidAmount: 3000000,
+    pendingAmount: 414150,
+    purchaseOrderIds: ['OC-ORPHAN-1'],
+    status: 'Pendiente'
+  }];
+  const before = clone(s);
+  const res = executeOperation(s, {
+    operationId: crypto.randomUUID(),
+    type: 'adjustSupplierDebt',
+    args: { creditId: 'CP-009', pendingAmount: 0, reason: 'Limpiar Proveedor General' }
+  }, s.users[0]);
+  coreValidation(res.state, before);
+  assert.equal(res.state.supplierCredits[0].pendingAmount, 0);
+  assert.equal(res.state.supplierCredits[0].totalOwed, 3000000);
+  assert.equal(res.state.supplierCredits[0].status, 'Ajustado');
+  assert.equal(res.state.purchases[0].paymentStatus, 'Ajustado');
+});
+
+test('adjustSupplierDebt zeroes legacy credit with mismatched totalOwed cleanly and passes coreValidation', () => {
+  const s = seed();
+  s.suppliers[0].creditBalance = 500000;
+  s.supplierCredits = [{
+    id: 'CP-DRIFT',
+    supplier: 'Proveedor Uno',
+    supplierId: 'SUP-1',
+    totalOwed: 200000, // mismatched legacy totalOwed (< paidAmount + pendingAmount)
+    paidAmount: 300000,
+    pendingAmount: 500000,
+    status: 'Pendiente'
+  }];
+  const before = clone(s);
+  const res = executeOperation(s, {
+    operationId: crypto.randomUUID(),
+    type: 'adjustSupplierDebt',
+    args: { creditId: 'CP-DRIFT', pendingAmount: 0, reason: 'Dejar en cero deuda legacy' }
+  }, s.users[0]);
+  coreValidation(res.state, before);
+  assert.equal(res.state.supplierCredits[0].pendingAmount, 0);
+  assert.equal(res.state.supplierCredits[0].totalOwed, 300000);
+  assert.equal(res.state.suppliers[0].creditBalance, 0);
+});
+
+test('browser supplier debt controls allow zeroing with empty reason via edit modal and supplier modal', async () => {
+  let s = receive(seed(), { sku: '1188', paid: false });
+  const h = browserHarness();
+  h.app.data = publicState(s);
+  h.app.currentUser = h.app.data.users[0];
+  h.app._lastServerUpdatedAt = s.updatedAt;
+  const api = await connectOperations(h);
+  const cp = h.app.data.supplierCredits[0];
+
+  h.inputs({
+    'edit-sc-id': cp.id,
+    'edit-sc-pending-amount': cp.pendingAmount,
+    'edit-sc-paid-amount': cp.paidAmount || 0,
+    'edit-sc-total-owed': cp.totalOwed,
+    'edit-sc-reason': ''
+  });
+  h.app.setEditSCPendingZero();
+  await h.app.runMutation(() => h.app.saveEditedSupplierCredit({ preventDefault() {} }));
+
+  assert.equal(api.state.supplierCredits[0].pendingAmount, 0, JSON.stringify(h.app.events));
+  assert.equal(api.state.suppliers[0].creditBalance, 0);
+
+  // Now create another debt and test zeroSupplierDebtFromModal directly from Proveedores modal
+  let s2 = receive(seed(), { sku: '1189', paid: false });
+  const h2 = browserHarness();
+  h2.app.data = publicState(s2);
+  h2.app.currentUser = h2.app.data.users[0];
+  h2.app._lastServerUpdatedAt = s2.updatedAt;
+  h2.context.confirm = () => true;
+  const api2 = await connectOperations(h2);
+  h2.inputs({ 'edit-supp-id': s2.suppliers[0].id });
+  await h2.app.zeroSupplierDebtFromModal();
+
+  assert.equal(api2.state.supplierCredits[0].pendingAmount, 0, JSON.stringify(h2.app.events));
+  assert.equal(api2.state.suppliers[0].creditBalance, 0);
+});
