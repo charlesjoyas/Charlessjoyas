@@ -1,0 +1,303 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const { browserHarness, memoryApi, connectOperations, clone } = require('./helpers');
+const { executeOperation } = require('../lib/operations');
+const { coreValidation, finalizeState } = require('../lib/financial-validation');
+const I = require('../js/safety');
+const L = require('../js/ledger');
+const { publicState } = require('../lib/state-api');
+
+function seed() {
+  const s = browserHarness().seed;
+  for (const k of [
+    'products', 'purchases', 'recentTransactions', 'customerCredits',
+    'supplierCredits', 'abonosVentas', 'abonosCompras', 'financialLedger',
+    'accountAdjustments', 'expenses', 'cashShiftsHistory'
+  ]) {
+    s[k] = [];
+  }
+  s.categories.push(
+    { id: 'esmeraldas', name: 'ESMERALDAS', type: 'gold', measureType: 'Unidades' },
+    { id: 'fotograbados', name: 'FOTO GRABADOS', type: 'extras', isExtra: true, measureType: 'Unidades' }
+  );
+  s.suppliers = [
+    { id: 'SUP-1', name: 'Proveedor Uno', creditBalance: 0 },
+    { id: 'SUP-2', name: 'Proveedor Dos', creditBalance: 0 }
+  ];
+  s.customers = [
+    { id: 'CUST-1', name: 'Cliente Test', creditBalance: 0, creditLimit: 5000000, allowedPaymentMethods: ['Efectivo'] }
+  ];
+  s.cashShiftLog = { shiftId: 'UNRES-1', status: 'Abierto', openingCash: 1000000, openedTimestamp: Date.now() };
+  return s;
+}
+
+function receive(s, args) {
+  const res = executeOperation(s, {
+    operationId: crypto.randomUUID(),
+    type: 'createPurchase',
+    args: {
+      supplier: 'Proveedor Uno',
+      category: 'oro18k',
+      sku: '1188',
+      name: 'ANILLO SOLITARIO DAMA',
+      measureType: 'Unidades',
+      quantity: 1,
+      pieceWeight: 2,
+      unitCost: 250000,
+      paid: false,
+      reason: 'Compra inicial',
+      ...args
+    }
+  }, s.users[0]);
+  coreValidation(res.state, s);
+  return finalizeState(res.state);
+}
+
+test('editPurchase updates product SKU across product, active purchases, and historical sales for safe future reversal', async () => {
+  let s = receive(seed(), { sku: '1188' });
+  const poId = s.purchases[0].id;
+  // Sell 1 unit? Add second unit first so we can test historical sale item SKU sync + reversal
+  s = receive(s, { sku: '1188', quantity: 1 });
+  const tx = {
+    id: 'SALE-SKU-1',
+    shiftId: 'UNRES-1',
+    status: 'completed',
+    customer: 'Cliente Test',
+    date: '03/12/2026',
+    timestamp: Date.now(),
+    subtotal: 700000,
+    tax: 0,
+    total: 700000,
+    paymentMethod: 'Efectivo',
+    items: [{
+      id: s.products[0].id,
+      sku: '1188',
+      name: 'ANILLO SOLITARIO DAMA',
+      qty: 2,
+      quantity: 2,
+      unit: 'g',
+      measureType: 'Unidades',
+      pieceWeight: 2,
+      price: 350000,
+      total: 700000
+    }]
+  };
+  s.recentTransactions.push(tx);
+  s.products[0].stock = 1;
+
+  const before = clone(s);
+  const edited = executeOperation(s, {
+    operationId: crypto.randomUUID(),
+    type: 'editPurchase',
+    args: {
+      purchaseId: poId,
+      productSku: '1188-NEW',
+      productName: 'ANILLO SOLITARIO ESMERALDA',
+      reason: 'Cambio de código desde OC'
+    }
+  }, s.users[0]);
+  coreValidation(edited.state, before);
+
+  assert.equal(edited.state.products[0].sku, '1188-NEW');
+  assert.equal(edited.state.purchases[0].productSku, '1188-NEW');
+  assert.equal(edited.state.purchases[1].productSku, '1188-NEW');
+  assert.equal(edited.state.recentTransactions[0].items[0].sku, '1188-NEW');
+  assert.equal(edited.state.recentTransactions[0].items[0].originalSku, '1188');
+
+  // Reversing the sale afterward must succeed cleanly
+  const reversed = executeOperation(edited.state, {
+    operationId: crypto.randomUUID(),
+    type: 'reverseSale',
+    args: { saleId: 'SALE-SKU-1', reason: 'Verificar reversión tras cambio de SKU' }
+  }, s.users[0]);
+  coreValidation(reversed.state, edited.state);
+  assert.equal(reversed.state.products[0].stock, 2);
+});
+
+test('editPurchase rejects duplicate SKU already used by a different product', () => {
+  let s = receive(seed(), { sku: '1188' });
+  s = receive(s, { sku: '1189', name: 'Otra joya' });
+  const po1 = s.purchases.find(p => p.productSku === '1188');
+  assert.throws(() => executeOperation(s, {
+    operationId: crypto.randomUUID(),
+    type: 'editPurchase',
+    args: { purchaseId: po1.id, productSku: '1189', reason: 'Duplicado' }
+  }, s.users[0]), /ya pertenece a otro producto/);
+});
+
+test('editPurchase allows changing category between jewelry categories and Extra <-> Jewelry from purchase order', () => {
+  // 1) Jewelry -> another Jewelry category (same-type)
+  let s = receive(seed(), { sku: '1188', category: 'oro18k' });
+  let before = clone(s);
+  let res = executeOperation(s, {
+    operationId: crypto.randomUUID(),
+    type: 'editPurchase',
+    args: { purchaseId: s.purchases[0].id, category: 'esmeraldas', reason: 'Mover a ESMERALDAS' }
+  }, s.users[0]);
+  coreValidation(res.state, before);
+  assert.equal(res.state.products[0].category, 'esmeraldas');
+  assert.equal(res.state.purchases[0].category, 'esmeraldas');
+  assert.equal(res.state.purchases[0].categoryName, 'ESMERALDAS');
+  assert.equal(I.productValue(res.state.products[0]), 500000);
+
+  // 2) Jewelry -> Extra (FOTO GRABADOS)
+  before = clone(res.state);
+  res = executeOperation(res.state, {
+    operationId: crypto.randomUUID(),
+    type: 'editPurchase',
+    args: { purchaseId: res.state.purchases[0].id, category: 'fotograbados', totalGrams: 0, reason: 'Pasar a Extra' }
+  }, res.state.users[0]);
+  coreValidation(res.state, before);
+  assert.equal(res.state.products[0].category, 'fotograbados');
+  assert.equal(res.state.products[0].isExtra, true);
+  assert.equal(res.state.products[0].pieceWeight, 0);
+  assert.equal(res.state.purchases[0].totalGrams, 0);
+  assert.equal(I.productValue(res.state.products[0]), 500000);
+
+  // 3) Extra -> Jewelry (ESMERALDAS with grams)
+  before = clone(res.state);
+  res = executeOperation(res.state, {
+    operationId: crypto.randomUUID(),
+    type: 'editPurchase',
+    args: { purchaseId: res.state.purchases[0].id, category: 'esmeraldas', totalGrams: 2.5, reason: 'Devolver a ESMERALDAS' }
+  }, res.state.users[0]);
+  coreValidation(res.state, before);
+  assert.equal(res.state.products[0].category, 'esmeraldas');
+  assert.equal(res.state.products[0].isExtra, false);
+  assert.equal(res.state.products[0].pieceWeight, 2.5);
+  assert.equal(res.state.purchases[0].totalGrams, 2.5);
+  assert.equal(res.state.purchases[0].total, 500000);
+  assert.equal(I.productValue(res.state.products[0]), 500000);
+});
+
+test('editPurchase transfers pending debt cleanly when supplier is changed from purchase order', () => {
+  const s = receive(seed(), { sku: '1188', paid: false });
+  const before = clone(s);
+  const res = executeOperation(s, {
+    operationId: crypto.randomUUID(),
+    type: 'editPurchase',
+    args: {
+      purchaseId: s.purchases[0].id,
+      supplier: 'Proveedor Dos',
+      reason: 'Cambio de proveedor en OC'
+    }
+  }, s.users[0]);
+  coreValidation(res.state, before);
+  assert.equal(res.state.purchases[0].supplier, 'Proveedor Dos');
+  assert.equal(res.state.suppliers.find(x => x.name === 'Proveedor Uno').creditBalance, 0);
+  assert.equal(res.state.suppliers.find(x => x.name === 'Proveedor Dos').creditBalance, 500000);
+});
+
+test('browser PO edit modal saves SKU, category, name, supplier, grams and cost together even when reason is left blank', async () => {
+  const s = receive(seed(), { sku: '1188', category: 'oro18k' });
+  const h = browserHarness();
+  h.app.data = publicState(s);
+  h.app.currentUser = h.app.data.users[0];
+  h.app._lastServerUpdatedAt = s.updatedAt;
+  const api = await connectOperations(h);
+  const po = h.app.data.purchases[0];
+
+  h.inputs({
+    'edit-po-id': po.id,
+    'edit-po-date': po.date,
+    'edit-po-supplier': 'Proveedor Dos',
+    'edit-po-product-name': 'ANILLO ESMERALDA CORREGIDO',
+    'edit-po-product-sku': '1188-CORR',
+    'edit-po-category': 'esmeraldas',
+    'edit-po-qty': 1,
+    'edit-po-grams': 2.5,
+    'edit-po-unit-cost': 200000,
+    'edit-po-total': 500000,
+    'edit-po-paid': 0,
+    'edit-po-reason': ''
+  });
+
+  await h.app.runMutation(() => h.app.saveEditedPurchaseOrder({ preventDefault() {} }));
+
+  const updatedProd = api.state.products[0];
+  const updatedPo = api.state.purchases[0];
+  assert.equal(updatedProd.sku, '1188-CORR', JSON.stringify(h.app.events));
+  assert.equal(updatedProd.name, 'ANILLO ESMERALDA CORREGIDO');
+  assert.equal(updatedProd.category, 'esmeraldas');
+  assert.equal(updatedProd.pieceWeight, 2.5);
+  assert.equal(updatedPo.supplier, 'Proveedor Dos');
+  assert.equal(updatedPo.category, 'esmeraldas');
+  assert.equal(updatedPo.productSku, '1188-CORR');
+});
+
+test('browser PO form converting Extra -> Jewelry with grams recalculates unitCost accurately and preserves inventory value', async () => {
+  const s = receive(seed(), {
+    sku: '1187',
+    category: 'fotograbados',
+    measureType: 'Unidades',
+    quantity: 1,
+    pieceWeight: 0,
+    unitCost: 350000
+  });
+  const h = browserHarness();
+  h.app.data = publicState(s);
+  h.app.currentUser = h.app.data.users[0];
+  h.app._lastServerUpdatedAt = s.updatedAt;
+  const api = await connectOperations(h);
+  const po = h.app.data.purchases[0];
+
+  h.inputs({
+    'edit-po-id': po.id,
+    'edit-po-date': po.date,
+    'edit-po-supplier': po.supplier,
+    'edit-po-product-name': 'ANILLO ESMERALDA 1187',
+    'edit-po-product-sku': '1187',
+    'edit-po-category': 'esmeraldas',
+    'edit-po-qty': 1,
+    'edit-po-grams': 0,
+    'edit-po-unit-cost': 350000,
+    'edit-po-total': 350000,
+    'edit-po-paid': 0,
+    'edit-po-reason': ''
+  });
+
+  h.app.onEditPOCategoryChange();
+  h.context.document.getElementById('edit-po-grams').value = 1.63;
+  h.app.onEditPOGramsChange();
+  await h.app.runMutation(() => h.app.saveEditedPurchaseOrder({ preventDefault() {} }));
+
+  const updatedProd = api.state.products[0];
+  assert.equal(updatedProd.category, 'esmeraldas', JSON.stringify(h.app.events));
+  assert.equal(updatedProd.isExtra, false);
+  assert.equal(updatedProd.pieceWeight, 1.63);
+  assert.equal(api.state.purchases[0].total, 350000);
+  assert.ok(Math.abs(I.productValue(updatedProd) - 350000) < 0.05);
+});
+
+test('editPurchase changing supplier and refunding a partial payment credits the receipt original supplier accurately', () => {
+  let s = receive(seed(), { sku: '1188', paid: true, method: 'Efectivo', targetAccount: 'Caja Mostrador (Efectivo)' });
+  // Make a 2nd unpaid purchase for Proveedor Uno to verify balances cleanly; actually partial payment test:
+  s = receive(seed(), { sku: '1188', paid: false, unitCost: 250000, quantity: 1 });
+  const poId = s.purchases[0].id;
+  const creditId = s.supplierCredits[0].id;
+  s = executeOperation(s, {
+    operationId: crypto.randomUUID(),
+    type: 'supplierPayment',
+    args: { creditId, purchaseId: poId, amount: 200000, method: 'Efectivo', targetAccount: 'Caja Mostrador (Efectivo)', reason: 'Abono inicial' }
+  }, s.users[0]).state;
+  const paymentId = s.abonosCompras[0].id;
+  const before = clone(s);
+
+  const res = executeOperation(s, {
+    operationId: crypto.randomUUID(),
+    type: 'editPurchase',
+    args: {
+      purchaseId: poId,
+      supplier: 'Proveedor Dos',
+      paidAmount: 100000,
+      refundAllocations: [{ paymentId, amount: 100000 }],
+      reason: 'Cambio de proveedor + devolución parcial'
+    }
+  }, s.users[0]);
+  coreValidation(res.state, before);
+  assert.equal(res.state.purchases[0].supplier, 'Proveedor Dos');
+  assert.equal(res.state.suppliers.find(x => x.name === 'Proveedor Uno').creditBalance, 0);
+  assert.equal(res.state.suppliers.find(x => x.name === 'Proveedor Dos').creditBalance, 400000);
+});

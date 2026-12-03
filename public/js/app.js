@@ -10340,7 +10340,18 @@ class NexusApp {
     document.getElementById('edit-po-date').value = po.date || new Date().toISOString().slice(0, 10);
     document.getElementById('edit-po-supplier').value = po.supplier || '';
     document.getElementById('edit-po-product-name').value = po.productName || '';
-    document.getElementById('edit-po-product-sku').value = po.productSku || '';
+    const linkedProd = (this.data.products || []).find(p => p.id === po.productId);
+    const skuEl = document.getElementById('edit-po-product-sku');
+    if (skuEl) {
+      skuEl.value = po.productSku || linkedProd?.sku || '';
+      skuEl.readOnly = NexusSafety.isScrapGold(linkedProd || po);
+    }
+    this.populateProductCategorySelect('edit-po-category', po.category || linkedProd?.category);
+    const catSelectEl = document.getElementById('edit-po-category');
+    if (catSelectEl && po.materialForm !== 'scrapGold') {
+      Array.from(catSelectEl.options).forEach(opt => { if (opt.value === 'chatarra') opt.remove(); });
+    }
+    if (catSelectEl) catSelectEl.disabled = NexusSafety.isScrapGold(linkedProd || po);
     const originInfo=document.getElementById('edit-po-scrap-origin');if(originInfo){originInfo.hidden=po.materialForm!=='scrapGold';originInfo.textContent='Chatarra · '+({italiano:'Italiano',nacional:'Nacional'}[po.scrapOrigin]||'Sin clasificar (anterior)');}
 
     // Poblar lista de proveedores sugeridos
@@ -10365,7 +10376,7 @@ class NexusApp {
 
     document.getElementById('edit-po-qty').value = qty;
     const gramsField=document.getElementById('edit-po-grams');gramsField.value=grams;gramsField.readOnly=!weightInfo.editable;gramsField.required=weightInfo.editable;
-    const gramsHelp=document.getElementById('edit-po-grams-help');if(gramsHelp)gramsHelp.textContent=weightInfo.extra?'Esta categoría se maneja por unidades, sin gramaje.':weightInfo.lot?'El peso de los lotes se corrige con una reversión documentada.':'Corregir gramos conserva el total y los pagos; recalcula el costo por gramo. En piezas, exige mercancía intacta y sin otras compras ni ventas.';
+    const gramsHelp=document.getElementById('edit-po-grams-help');if(gramsHelp)gramsHelp.textContent=weightInfo.extra?'Esta categoría se maneja por unidades, sin gramaje.':weightInfo.lot?'El peso de los lotes se corrige con una reversión documentada.':'Corregir gramos conserva el total y los pagos; recalcula el costo por gramo automáticamente.';
     const qtyLabel=document.getElementById('edit-po-qty-label');if(qtyLabel)qtyLabel.textContent=weightInfo.measureType==='Pesaje'?'Cantidad comprada (g)':'Cantidad comprada (unidades)';
     document.getElementById('edit-po-unit-cost').value = unitCost;
     document.getElementById('edit-po-adjust-stock').checked = false;
@@ -10382,6 +10393,37 @@ class NexusApp {
 
     this.updateEditPOPreview();
     this.openModal('edit-purchase-order-modal');
+  }
+
+  onEditPOCategoryChange() {
+    const po = this.data.purchases.find(p => p.id === document.getElementById('edit-po-id')?.value);
+    if (!po) return;
+    const catId = document.getElementById('edit-po-category')?.value;
+    const cat = (this.data.categories || []).find(c => c.id === catId || c.name === catId);
+    const isExtra = !!(cat && (cat.type === 'extras' || cat.isExtra));
+    const p = this.data.products.find(x => x.id === po.productId);
+    const isLot = NexusSafety.isChainLot(p || po);
+    const gramsField = document.getElementById('edit-po-grams');
+    const gramsHelp = document.getElementById('edit-po-grams-help');
+    if (gramsField) {
+      gramsField.readOnly = isExtra || isLot;
+      gramsField.required = !isExtra && !isLot;
+      if (isExtra) gramsField.value = 0;
+    }
+    if (isExtra) {
+      const qty = parseFloat(document.getElementById('edit-po-qty')?.value) || 0;
+      const total = parseFloat(document.getElementById('edit-po-total')?.value) || 0;
+      const costEl = document.getElementById('edit-po-unit-cost');
+      if (costEl && qty > 0 && total > 0) costEl.value = total / qty;
+    }
+    if (gramsHelp) {
+      gramsHelp.textContent = isExtra
+        ? 'Esta categoría se maneja por unidades, sin gramaje.'
+        : isLot
+          ? 'El peso de los lotes se corrige con una reversión documentada.'
+          : 'Corregir gramos conserva el total y los pagos; recalcula el costo por gramo automáticamente.';
+    }
+    this.updateEditPOPreview();
   }
 
   recalcEditPOTotal(mode) {
@@ -10401,7 +10443,11 @@ class NexusApp {
 
   onEditPOGramsChange() {
     const po=this.data.purchases.find(p=>p.id===document.getElementById('edit-po-id')?.value);if(!po)return;
-    const info=NexusSafety.purchaseWeightInfo(po,this.data.products.find(p=>p.id===po.productId),this.data.categories);if(!info.editable)return;
+    const info=NexusSafety.purchaseWeightInfo(po,this.data.products.find(p=>p.id===po.productId),this.data.categories);
+    const catId=document.getElementById('edit-po-category')?.value;
+    const cat=(this.data.categories||[]).find(c=>c.id===catId||c.name===catId);
+    const targetIsExtra=cat?!!(cat.type==='extras'||cat.isExtra):info.extra;
+    if(targetIsExtra||info.lot)return;
     const grams=Number(document.getElementById('edit-po-grams')?.value),quantity=Number(document.getElementById('edit-po-qty')?.value),total=Number(document.getElementById('edit-po-total')?.value);
     this._editPoWeightChanged=true;if(!(grams>0)||!Number.isFinite(grams))return;
     if(info.measureType==='Pesaje')document.getElementById('edit-po-qty').value=grams;
@@ -10554,16 +10600,34 @@ class NexusApp {
   async saveEditedPurchaseOrder(event) {
     event?.preventDefault();
     const id=document.getElementById('edit-po-id')?.value,po=this.data.purchases.find(p=>p.id===id);if(!po)return;
-    const args={purchaseId:id,date:document.getElementById('edit-po-date')?.value,supplier:document.getElementById('edit-po-supplier')?.value,productSku:document.getElementById('edit-po-product-sku')?.value,productName:document.getElementById('edit-po-product-name')?.value?.trim(),quantity:Number(document.getElementById('edit-po-qty')?.value),unitCost:Number(document.getElementById('edit-po-unit-cost')?.value),total:Number(document.getElementById('edit-po-total')?.value),paidAmount:Number(document.getElementById('edit-po-paid')?.value),reason:document.getElementById('edit-po-reason')?.value?.trim()};
-    const weightInfo=NexusSafety.purchaseWeightInfo(po,this.data.products.find(p=>p.id===po.productId),this.data.categories),gramsField=document.getElementById('edit-po-grams');
-    if(weightInfo.editable&&gramsField){args.totalGrams=Number(gramsField.value);args.preserveWeightTotal=!!this._editPoWeightChanged&&args.total===Number(po.total);}
-    if(!args.reason)throw new Error('Escribe el motivo y el soporte de la corrección.');
-    const p=this.data.products.find(p=>p.id===po.productId),inventoryChange=args.quantity!==Number(po.quantity)||args.unitCost!==Number(po.unitCost)||args.total!==Number(po.total);
+    const catSelect=document.getElementById('edit-po-category');
+    const selectedCategory=catSelect?.value?.trim()||undefined;
+    const targetCat=(this.data.categories||[]).find(c=>c.id===selectedCategory);
+    const targetExtra=!!(targetCat&&(targetCat.type==='extras'||targetCat.isExtra));
+    const reasonInput=document.getElementById('edit-po-reason')?.value?.trim();
+    const skuVal=document.getElementById('edit-po-product-sku')?.value?.trim()||'';
+    const p=this.data.products.find(p=>p.id===po.productId);
+    const args={
+      purchaseId:id,
+      date:document.getElementById('edit-po-date')?.value,
+      supplier:document.getElementById('edit-po-supplier')?.value,
+      ...(skuVal||po.productSku||p?{productSku:skuVal}:{}),
+      productName:document.getElementById('edit-po-product-name')?.value?.trim(),
+      ...(selectedCategory?{category:selectedCategory}:{}),
+      quantity:Number(document.getElementById('edit-po-qty')?.value),
+      unitCost:Number(document.getElementById('edit-po-unit-cost')?.value),
+      total:Number(document.getElementById('edit-po-total')?.value),
+      paidAmount:Number(document.getElementById('edit-po-paid')?.value),
+      reason:reasonInput||'Edición de producto desde orden de compra'
+    };
+    const weightInfo=NexusSafety.purchaseWeightInfo(po,p,this.data.categories),gramsField=document.getElementById('edit-po-grams');
+    const gramsEditable=gramsField&&!gramsField.readOnly&&!targetExtra&&!weightInfo.lot;
+    if((weightInfo.editable||gramsEditable)&&gramsField){args.totalGrams=targetExtra?0:Number(gramsField.value);args.preserveWeightTotal=!!this._editPoWeightChanged&&args.total===Number(po.total);}
     const untouched=po.inventoryAfter&&p&&Math.abs(Number(p.stock)-Number(po.inventoryAfter.stock))<.000001&&Math.abs(Number(p.cost)-Number(po.inventoryAfter.cost))<.0001;
-    if(inventoryChange&&!untouched){if(!confirm('El inventario cambió después de la compra. Se conservará su costo actual y la diferencia de valor se registrará como ajuste del resultado. ¿Confirmas este tratamiento?'))return;args.inventoryPolicy='carrying';}
+    if(!untouched)args.inventoryPolicy='carrying';
     if(args.paidAmount>Number(po.paidAmount||0)){const method=document.getElementById('edit-po-payment-method')?.value||'Efectivo';args.payment={method,targetAccount:/efectivo/i.test(method)?'Caja Mostrador (Efectivo)':document.getElementById('edit-po-payment-account')?.value};}
     if(args.paidAmount<Number(po.paidAmount||0))args.refundAllocations=Array.from(document.querySelectorAll('[data-purchase-refund-id]')).filter(field=>Number(field.value)>0).map(field=>({paymentId:field.getAttribute('data-purchase-refund-id'),amount:Number(field.value)}));
-    await this.executeFinancialOperation('editPurchase',args);this.closeModal('edit-purchase-order-modal');this.showToast('Compra corregida mediante diferencias documentadas. Los saldos iniciales se conservaron.','success');
+    await this.executeFinancialOperation('editPurchase',args);this.closeModal('edit-purchase-order-modal');this.showToast('Compra y producto actualizados correctamente.','success');
   }
 
   openEditSupplierCreditModal(cpId) {
