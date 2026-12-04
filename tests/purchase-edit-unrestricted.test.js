@@ -651,3 +651,176 @@ test('createPurchase allows reusing SKU of a reversed purchase in a different ca
   assert.equal(fresh.category, 'esmeraldas');
   assert.equal(fresh.stock, 1);
 });
+
+test('createPurchase with reversed SKU in same category and new name archives dead product', () => {
+  let s = receive(seed(), { sku: '1197', name: 'DIJE VIEJO', category: 'oro18k' });
+  const revPo = s.purchases[0];
+  s = executeOperation(s, {
+    operationId: crypto.randomUUID(),
+    type: 'reversePurchase',
+    args: { purchaseId: revPo.id, reason: 'Reversar para crear otro nombre' }
+  }, s.users[0]).state;
+
+  const created = executeOperation(s, {
+    operationId: crypto.randomUUID(),
+    type: 'createPurchase',
+    args: {
+      supplier: 'Proveedor Uno',
+      category: 'oro18k',
+      sku: '1197',
+      name: 'ANILLO NUEVO MISMA CAT',
+      measureType: 'Unidades',
+      quantity: 1,
+      pieceWeight: 2,
+      unitCost: 300000,
+      paid: true,
+      method: 'Efectivo',
+      reason: 'Reusar SKU con nombre nuevo en misma categoría'
+    }
+  }, s.users[0]);
+  coreValidation(created.state, s);
+  const dead = created.state.products.find(p => p.id === revPo.productId);
+  const fresh = created.state.products.find(p => p.id !== revPo.productId && p.sku === '1197');
+  assert.equal(dead.sku, '1197-ARCH-1');
+  assert.equal(dead.status, 'inactive');
+  assert.equal(fresh.name, 'ANILLO NUEVO MISMA CAT');
+  assert.equal(fresh.category, 'oro18k');
+});
+
+test('editPurchase on orphan PO without SKU change succeeds even if active product owns that SKU', () => {
+  let s = receive(seed(), { sku: '1198', name: 'ORPHAN ORIGINAL' });
+  const orphanPo = s.purchases[0];
+  // Simulate manual catalog deletion leaving an active PO whose SKU is owned by another product ID
+  s.products = [{ ...clone(s.products[0]), id: 'PRD-OTHER-ACTIVE', name: 'ACTIVO DUENO ACTUAL' }];
+
+  const edited = executeOperation(s, {
+    operationId: crypto.randomUUID(),
+    type: 'editPurchase',
+    args: {
+      purchaseId: orphanPo.id,
+      date: '2026-12-03',
+      productSku: '1198',
+      productName: 'ORPHAN RENOMBRADO',
+      reason: 'Corregir fecha y nombre sin cambiar SKU'
+    }
+  }, s.users[0]);
+  coreValidation(edited.state, s);
+  const updatedPo = edited.state.purchases.find(p => p.id === orphanPo.id);
+  assert.equal(updatedPo.date, '2026-12-03');
+  assert.equal(updatedPo.productName, 'ORPHAN RENOMBRADO');
+  assert.equal(updatedPo.productSku, '1198');
+});
+
+test('editPurchase blocks changing SKU on a scrapGold purchase order', () => {
+  let s = seed();
+  s = executeOperation(s, {
+    operationId: crypto.randomUUID(),
+    type: 'createPurchase',
+    args: {
+      supplier: 'Proveedor Uno',
+      category: 'chatarra',
+      scrapOrigin: 'nacional',
+      materialForm: 'scrapGold',
+      sku: 'CHAT-10',
+      name: 'CHATARRA 18K',
+      measureType: 'Pesaje',
+      quantity: 5,
+      pieceWeight: 0,
+      unitCost: 250000,
+      paid: true,
+      method: 'Efectivo',
+      reason: 'Ingreso chatarra'
+    }
+  }, s.users[0]).state;
+  const scrapPo = s.purchases[0];
+  assert.throws(() => executeOperation(s, {
+    operationId: crypto.randomUUID(),
+    type: 'editPurchase',
+    args: { purchaseId: scrapPo.id, productSku: 'CHAT-99', reason: 'Intentar cambiar SKU chatarra' }
+  }, s.users[0]), /código de Chatarra conserva su identidad original/);
+});
+
+test('createPurchase for ordinary jewelry reusing dead reversed scrapGold SKU succeeds when scrapGoldEnabled is false', async () => {
+  let s = seed();
+  s = executeOperation(s, {
+    operationId: crypto.randomUUID(),
+    type: 'createPurchase',
+    args: {
+      supplier: 'Proveedor Uno',
+      category: 'chatarra',
+      scrapOrigin: 'italiano',
+      materialForm: 'scrapGold',
+      sku: 'CHAT-REV-1',
+      name: 'CHATARRA REVERSADA',
+      measureType: 'Pesaje',
+      quantity: 4,
+      pieceWeight: 0,
+      unitCost: 260000,
+      paid: true,
+      method: 'Efectivo',
+      reason: 'Compra chatarra'
+    }
+  }, s.users[0]).state;
+  s = executeOperation(s, {
+    operationId: crypto.randomUUID(),
+    type: 'reversePurchase',
+    args: { purchaseId: s.purchases[0].id, reason: 'Reversar chatarra' }
+  }, s.users[0]).state;
+
+  const mem = memoryApi(s, { scrapGoldEnabled: false });
+  const cookie = await mem.login('admin');
+  const opRes = await mem.request('operation', {
+    type: 'createPurchase',
+    operationId: crypto.randomUUID(),
+    baseUpdatedAt: mem.state.updatedAt,
+    args: {
+      supplier: 'Proveedor Uno',
+      category: 'oro18k',
+      sku: 'CHAT-REV-1',
+      name: 'ARETES ORO',
+      measureType: 'Unidades',
+      quantity: 1,
+      pieceWeight: 1.5,
+      unitCost: 300000,
+      paid: true,
+      method: 'Efectivo',
+      reason: 'Reusar SKU de chatarra reversada para joya'
+    }
+  }, cookie);
+  assert.equal(opRes.statusCode, 200, JSON.stringify(opRes.body));
+  const dead = mem.state.products.find(p => p.materialForm === 'scrapGold');
+  const jewelry = mem.state.products.find(p => p.sku === 'CHAT-REV-1' && p.category === 'oro18k');
+  assert.equal(dead.sku, 'CHAT-REV-1-ARCH-1');
+  assert.equal(dead.status, 'inactive');
+  assert.ok(jewelry);
+});
+
+test('onPurchaseProductSkuInput ignores dead/reversed products while recognizing active ones', () => {
+  let s = receive(seed(), { sku: '1199', name: 'PRODUCTO REVERSADO' });
+  s = executeOperation(s, {
+    operationId: crypto.randomUUID(),
+    type: 'reversePurchase',
+    args: { purchaseId: s.purchases[0].id, reason: 'Reversar para dejar muerto' }
+  }, s.users[0]).state;
+  s = receive(s, { sku: '1200', name: 'PRODUCTO ACTIVO' });
+
+  const h = browserHarness();
+  h.app.data = publicState(s);
+  h.app.currentUser = h.app.data.users[0];
+  const doc = h.context.document;
+  h.inputs({
+    'po-product-sku': '1199',
+    'po-product-id': 'STALE-ID',
+    'po-category-select': 'oro18k',
+    'po-preview-cat-info': ''
+  });
+  h.app.onPurchaseProductSkuInput();
+  assert.equal(doc.getElementById('po-product-id').value, '');
+  assert.match(doc.getElementById('po-preview-cat-info').textContent, /Nuevo Producto/);
+
+  doc.getElementById('po-product-sku').value = '1200';
+  h.app.onPurchaseProductSkuInput();
+  const activeProd = s.products.find(p => p.sku === '1200');
+  assert.equal(doc.getElementById('po-product-id').value, activeProd.id);
+  assert.match(doc.getElementById('po-preview-cat-info').innerHTML, /PRODUCTO ACTIVO/);
+});

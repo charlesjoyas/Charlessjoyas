@@ -4041,9 +4041,15 @@ class NexusApp {
       return;
     }
 
-    const cleanSkuVal = skuVal.replace(/^0+/, '');
-    const existing = (this.data.products || []).find(p => String(p.sku || '').trim().toLowerCase() === skuVal)
-      || (cleanSkuVal ? (this.data.products || []).find(p => String(p.sku || '').trim().toLowerCase().replace(/^0+/, '') === cleanSkuVal) : null);
+    const normInputSku = NexusSafety.sku(skuVal);
+    const isAliveProduct = p => {
+      if (!p || p.status === 'inactive') return false;
+      if (Number(p.stock || 0) > 0.000001 || Number(p.stockUnits || 0) > 0) return true;
+      return (this.data.purchases || []).some(po => !NexusLedger.inactive(po.status) && po.productId === p.id);
+    };
+    const existing = normInputSku
+      ? (this.data.products || []).find(p => NexusSafety.sku(p.sku) === normInputSku && isAliveProduct(p))
+      : null;
 
     if (existing) {
       if (hiddenId) hiddenId.value = existing.id;
