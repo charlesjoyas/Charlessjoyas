@@ -252,3 +252,54 @@ test('general lots support multiple jewelry categories (rings, emeralds, nationa
   assert.equal(connected.state.products.find(p => p.id === esmLot.id).stockUnits, 10);
   assert.equal(connected.state.products.find(p => p.id === esmLot.id).stock, 25.5);
 });
+
+test('editPurchase updates Lot SKU, name, supplier and jewelry category while rejecting Extra conversion', async () => {
+  const s = fixture().seed;
+  for (const cat of [
+    { id: 'esmeraldas', name: 'ESMERALDAS', type: 'gold', measureType: 'Pesaje' },
+    { id: 'fotograbados', name: 'FOTO GRABADOS', type: 'extras', isExtra: true, measureType: 'Unidades' }
+  ]) {
+    if (!s.categories.some(c => c.id === cat.id)) s.categories.push(cat);
+  }
+  s.suppliers.push({ id: 'S2', name: 'Supplier 2', creditBalance: 0 });
+  const api = memoryApi(s, { chainLotsEnabled: true });
+  const cookie = await api.login();
+  let r = await command(api, cookie, 'createPurchase', receipt({ category: 'oro18k', sku: 'CAD-001' }));
+  assert.equal(r.statusCode, 200, r.body.error);
+
+  const poId = api.state.purchases[0].id;
+  const origCost = api.state.products[0].cost;
+  const origStock = api.state.products[0].stock;
+  const origUnits = api.state.products[0].stockUnits;
+
+  r = await command(api, cookie, 'editPurchase', {
+    purchaseId: poId,
+    productSku: 'ESM-LOT-99',
+    productName: 'Lote Esmeraldas Corregido',
+    category: 'esmeraldas',
+    supplier: 'Supplier 2',
+    reason: 'Corregir SKU, nombre, categoría y proveedor del lote'
+  });
+  assert.equal(r.statusCode, 200, r.body.error);
+  const prod = api.state.products[0];
+  const po = api.state.purchases[0];
+  assert.equal(prod.sku, 'ESM-LOT-99');
+  assert.equal(prod.name, 'Lote Esmeraldas Corregido');
+  assert.equal(prod.category, 'esmeraldas');
+  assert.equal(prod.supplier, 'Supplier 2');
+  assert.equal(prod.stock, origStock);
+  assert.equal(prod.stockUnits, origUnits);
+  assert.equal(prod.cost, origCost);
+  assert.equal(po.productSku, 'ESM-LOT-99');
+  assert.equal(po.category, 'esmeraldas');
+  assert.equal(po.supplier, 'Supplier 2');
+
+  const beforeBad = api.state;
+  const bad = await command(api, cookie, 'editPurchase', {
+    purchaseId: poId,
+    category: 'fotograbados',
+    reason: 'No convertir lote a Extra'
+  });
+  assert.equal(bad.statusCode, 422);
+  assert.deepEqual(api.state, beforeBad);
+});

@@ -116,7 +116,7 @@
     let pieceWeight=Number(po.productGrams)||0;
     if(!extra&&measureType==='Unidades'&&pieceWeight<=0&&Number(po.totalGrams)>0&&quantity>0)pieceWeight=Number(po.totalGrams)/quantity;
     const lot=isChainLot(product)||po.inventoryMode==='chainLot';
-    return {extra,lot,measureType,quantity,pieceWeight:extra?0:pieceWeight,grams:extra?0:measureType==='Pesaje'?quantity:round(quantity*pieceWeight),editable:!!product&&!extra&&!lot&&product.id===po.productId&&sku(product.sku)===sku(po.productSku)};
+    return {extra,lot,measureType,quantity,pieceWeight:extra?0:pieceWeight,grams:extra?0:measureType==='Pesaje'?quantity:round(quantity*pieceWeight),editable:!!product&&!extra&&!lot&&product.id===po.productId};
   }
   const api = { factor, round, weight, isPesaje, sku, replenishment, restoreQuantity, historicalCost, isChainLot, assertLot, lotMovement, lotItem, categoryFor, isExtraCategory, isExtraInventory, physicalGrams, productValue, inventoryMetrics, purchaseWeightInfo, isScrapGold, scrapCategoryTotals, validScrapWeight, parseGramInput };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

@@ -10349,8 +10349,15 @@ class NexusApp {
     }
     this.populateProductCategorySelect('edit-po-category', po.category || linkedProd?.category);
     const catSelectEl = document.getElementById('edit-po-category');
+    const isLotPO = NexusSafety.isChainLot(linkedProd || po);
     if (catSelectEl && po.materialForm !== 'scrapGold') {
-      Array.from(catSelectEl.options).forEach(opt => { if (opt.value === 'chatarra') opt.remove(); });
+      Array.from(catSelectEl.options).forEach(opt => {
+        if (opt.value === 'chatarra') { opt.remove(); return; }
+        if (isLotPO) {
+          const optCat = (this.data.categories || []).find(c => c.id === opt.value);
+          if (optCat && (optCat.type === 'extras' || optCat.isExtra)) opt.remove();
+        }
+      });
     }
     if (catSelectEl) catSelectEl.disabled = NexusSafety.isScrapGold(linkedProd || po);
     const originInfo=document.getElementById('edit-po-scrap-origin');if(originInfo){originInfo.hidden=po.materialForm!=='scrapGold';originInfo.textContent='Chatarra · '+({italiano:'Italiano',nacional:'Nacional'}[po.scrapOrigin]||'Sin clasificar (anterior)');}
@@ -10462,11 +10469,17 @@ class NexusApp {
     const qty = parseFloat(document.getElementById('edit-po-qty')?.value) || 0;
     const unitCost = parseFloat(document.getElementById('edit-po-unit-cost')?.value) || 0;
     const info=NexusSafety.purchaseWeightInfo(po||{},this.data.products.find(p=>p.id===po?.productId),this.data.categories);
-    const grams=info.extra?0:info.measureType==='Pesaje'?qty:NexusSafety.round(qty*(this._editPoWeightChanged?this._editPoPieceWeight:info.pieceWeight));
-    const gramsEl=document.getElementById('edit-po-grams');if(gramsEl)gramsEl.value=grams;
+    const catId=document.getElementById('edit-po-category')?.value;
+    const cat=(this.data.categories||[]).find(c=>c.id===catId||c.name===catId);
+    const targetIsExtra=cat?!!(cat.type==='extras'||cat.isExtra):info.extra;
+    const effectiveMeasure=targetIsExtra?'Unidades':(info.extra&&cat?'Unidades':info.measureType);
+    const gramsEl=document.getElementById('edit-po-grams');
+    const pieceW=this._editPoWeightChanged?this._editPoPieceWeight:(info.pieceWeight||(qty>0&&Number(gramsEl?.value)>0?Number(gramsEl.value)/qty:0));
+    const grams=targetIsExtra?0:effectiveMeasure==='Pesaje'?qty:NexusSafety.round(qty*pieceW);
+    if(gramsEl)gramsEl.value=grams;
     if (unitCost > 0) {
-      if(!info.extra&&!(grams>0)){this.updateEditPOPreview();return;}
-      const autoTotal = NexusLedger.money((info.extra?qty:grams) * unitCost);
+      if(!targetIsExtra&&!(grams>0)){this.updateEditPOPreview();return;}
+      const autoTotal = NexusLedger.money((targetIsExtra?qty:grams) * unitCost);
       const totalEl = document.getElementById('edit-po-total');
       if (totalEl) totalEl.value = autoTotal;
       this.onEditPOTotalChange();

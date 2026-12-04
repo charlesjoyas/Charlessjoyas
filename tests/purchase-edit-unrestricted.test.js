@@ -400,3 +400,40 @@ test('browser supplier debt controls allow zeroing with empty reason via edit mo
   assert.equal(api2.state.supplierCredits[0].pendingAmount, 0, JSON.stringify(h2.app.events));
   assert.equal(api2.state.suppliers[0].creditBalance, 0);
 });
+
+test('onEditPOQtyOrCostChange after switching Extra -> Jewelry preserves grams and recalculates total = grams * unitCost', () => {
+  const s = receive(seed(), {
+    sku: '1187',
+    category: 'fotograbados',
+    measureType: 'Unidades',
+    quantity: 1,
+    pieceWeight: 0,
+    unitCost: 350000
+  });
+  const h = browserHarness();
+  h.app.data = publicState(s);
+  h.app.currentUser = h.app.data.users[0];
+  const po = h.app.data.purchases[0];
+  const doc = h.context.document;
+
+  h.inputs({
+    'edit-po-id': po.id,
+    'edit-po-category': 'esmeraldas',
+    'edit-po-qty': 1,
+    'edit-po-grams': 0,
+    'edit-po-unit-cost': 350000,
+    'edit-po-total': 350000,
+    'edit-po-paid': 0,
+    'edit-po-pending': 350000,
+    'edit-po-payment-status': 'Pendiente'
+  });
+
+  h.app.onEditPOCategoryChange();
+  doc.getElementById('edit-po-grams').value = 2;
+  h.app.onEditPOGramsChange();
+  doc.getElementById('edit-po-unit-cost').value = 200000;
+  h.app.onEditPOQtyOrCostChange();
+
+  assert.equal(Number(doc.getElementById('edit-po-grams').value), 2);
+  assert.equal(Number(doc.getElementById('edit-po-total').value), 400000);
+});
