@@ -824,3 +824,267 @@ test('onPurchaseProductSkuInput ignores dead/reversed products while recognizing
   assert.equal(doc.getElementById('po-product-id').value, activeProd.id);
   assert.match(doc.getElementById('po-preview-cat-info').innerHTML, /PRODUCTO ACTIVO/);
 });
+
+test('archived products have archived:true and are hidden from metrics, inventory table, and POS grid', () => {
+  let s = receive(seed(), {
+    sku: '1187',
+    name: 'FANTASMA REVERSADO',
+    category: 'fotograbados',
+    measureType: 'Unidades',
+    quantity: 1,
+    pieceWeight: 0,
+    unitCost: 300000
+  });
+  const revPo = s.purchases[0];
+  s = executeOperation(s, {
+    operationId: crypto.randomUUID(),
+    type: 'reversePurchase',
+    args: { purchaseId: revPo.id, reason: 'Reversar' }
+  }, s.users[0]).state;
+  s = receive(s, { sku: '1188', name: 'ANILLO ACTIVO', category: 'esmeraldas', quantity: 1, pieceWeight: 2, unitCost: 250000 });
+  const po2 = s.purchases.find(p => p.productSku === '1188');
+  s = executeOperation(s, {
+    operationId: crypto.randomUUID(),
+    type: 'editPurchase',
+    args: { purchaseId: po2.id, productSku: '1187', reason: 'Reasignar SKU' }
+  }, s.users[0]).state;
+
+  const archived = s.products.find(p => p.id === revPo.productId);
+  assert.equal(archived.archived, true);
+  assert.ok(I.isArchivedProduct(archived));
+  const metrics = I.inventoryMetrics(s.products, s.categories);
+  assert.equal(metrics.skusCount, 1);
+  assert.equal(metrics.extrasByCategory.find(c => c.id === 'fotograbados'), undefined);
+
+  const h = browserHarness();
+  h.app.data = publicState(s);
+  h.app.currentUser = h.app.data.users[0];
+  h.app.selectedCategory = 'all';
+  h.app.renderInventoryTable = h.App.prototype.renderInventoryTable;
+  h.app.renderPOSProducts = h.App.prototype.renderPOSProducts;
+  const doc = h.context.document;
+  h.inputs({
+    'inventory-tbody': '',
+    'inventory-search': '1187',
+    'inv-count-all': '',
+    'inv-count-in-stock': '',
+    'inv-count-out-of-stock': '',
+    'pos-products-grid': '',
+    'pos-product-search': '1187'
+  });
+
+  h.app.renderInventoryTable();
+  const invHtml = doc.getElementById('inventory-tbody').innerHTML;
+  assert.equal(doc.getElementById('inv-count-all').textContent, 1);
+  assert.ok(invHtml.includes('ANILLO ACTIVO'));
+  assert.ok(!invHtml.includes('FANTASMA REVERSADO'));
+  assert.ok(!invHtml.includes('1187-ARCH-1'));
+
+  h.app.renderPOSProducts();
+  const posHtml = doc.getElementById('pos-products-grid').innerHTML;
+  assert.ok(posHtml.includes('ANILLO ACTIVO'));
+  assert.ok(!posHtml.includes('FANTASMA REVERSADO'));
+  assert.ok(!posHtml.includes('1187-ARCH-1'));
+});
+
+test('state-api snapshot POST rejects reactivating an archived product', async () => {
+  let s = receive(seed(), { sku: '1187', name: 'ANILLO ARCHIVADO' });
+  const revPo = s.purchases[0];
+  s = executeOperation(s, {
+    operationId: crypto.randomUUID(),
+    type: 'reversePurchase',
+    args: { purchaseId: revPo.id, reason: 'Reversar' }
+  }, s.users[0]).state;
+  s = receive(s, { sku: '1188', name: 'ANILLO ACTIVO' });
+  s = executeOperation(s, {
+    operationId: crypto.randomUUID(),
+    type: 'editPurchase',
+    args: { purchaseId: s.purchases.find(p => p.productSku === '1188').id, productSku: '1187', reason: 'Reasignar' }
+  }, s.users[0]).state;
+
+  const mem = memoryApi(s);
+  const cookie = await mem.login('admin');
+  const forged = clone(mem.state);
+  const arch = forged.products.find(p => p.id === revPo.productId);
+  arch.status = 'active';
+  arch.stock = 5;
+  delete arch.archived;
+  const res = await mem.request('post', { data: forged, baseUpdatedAt: mem.state.updatedAt }, cookie);
+  assert.equal(res.statusCode, 400);
+  assert.match(res.body.error, /archivado/);
+});
+
+test('createPurchase and editPurchase reject targeting an -ARCH- SKU or archived productId directly', () => {
+  let s = receive(seed(), { sku: '1187', name: 'ANILLO UNO' });
+  const revPo = s.purchases[0];
+  s = executeOperation(s, {
+    operationId: crypto.randomUUID(),
+    type: 'reversePurchase',
+    args: { purchaseId: revPo.id, reason: 'Reversar' }
+  }, s.users[0]).state;
+  s = receive(s, { sku: '1188', name: 'ANILLO DOS' });
+  const po2 = s.purchases.find(p => p.productSku === '1188');
+  s = executeOperation(s, {
+    operationId: crypto.randomUUID(),
+    type: 'editPurchase',
+    args: { purchaseId: po2.id, productSku: '1187', reason: 'Archivar 1187' }
+  }, s.users[0]).state;
+
+  assert.throws(() => executeOperation(s, {
+    operationId: crypto.randomUUID(),
+    type: 'createPurchase',
+    args: {
+      supplier: 'Proveedor Uno',
+      category: 'oro18k',
+      sku: '1187-ARCH-1',
+      name: 'INTENTO DUPLICADO ARCH',
+      measureType: 'Unidades',
+      quantity: 1,
+      pieceWeight: 2,
+      unitCost: 300000,
+      paid: true,
+      method: 'Efectivo',
+      reason: 'Intentar usar -ARCH-1 directo'
+    }
+  }, s.users[0]), /registro archivado/);
+
+  assert.throws(() => executeOperation(s, {
+    operationId: crypto.randomUUID(),
+    type: 'createPurchase',
+    args: {
+      supplier: 'Proveedor Uno',
+      category: 'oro18k',
+      productId: revPo.productId,
+      sku: '9999',
+      name: 'INTENTO POR ID ARCHIVADO',
+      measureType: 'Unidades',
+      quantity: 1,
+      pieceWeight: 2,
+      unitCost: 300000,
+      paid: true,
+      method: 'Efectivo',
+      reason: 'Intentar resucitar por ID'
+    }
+  }, s.users[0]), /registro archivado/);
+
+  assert.throws(() => executeOperation(s, {
+    operationId: crypto.randomUUID(),
+    type: 'editPurchase',
+    args: { purchaseId: po2.id, productSku: '1187-ARCH-1', reason: 'No re-archivar' }
+  }, s.users[0]), /registro archivado/);
+});
+
+test('multi-cycle SKU reuse creates clean -ARCH-1 and -ARCH-2 without chained suffixes', () => {
+  let s = receive(seed(), { sku: '1187', name: 'CICLO 1' });
+  const po1 = s.purchases[0];
+  s = executeOperation(s, {
+    operationId: crypto.randomUUID(),
+    type: 'reversePurchase',
+    args: { purchaseId: po1.id, reason: 'Reversar ciclo 1' }
+  }, s.users[0]).state;
+
+  s = receive(s, { sku: '1188', name: 'CICLO 2' });
+  const po2 = s.purchases.find(p => p.productSku === '1188');
+  s = executeOperation(s, {
+    operationId: crypto.randomUUID(),
+    type: 'editPurchase',
+    args: { purchaseId: po2.id, productSku: '1187', reason: 'Tomar 1187 en ciclo 2' }
+  }, s.users[0]).state;
+
+  s = executeOperation(s, {
+    operationId: crypto.randomUUID(),
+    type: 'reversePurchase',
+    args: { purchaseId: po2.id, reason: 'Reversar ciclo 2' }
+  }, s.users[0]).state;
+
+  s = executeOperation(s, {
+    operationId: crypto.randomUUID(),
+    type: 'createPurchase',
+    args: {
+      supplier: 'Proveedor Uno',
+      category: 'esmeraldas',
+      sku: '1187',
+      name: 'CICLO 3 ACTIVO',
+      measureType: 'Unidades',
+      quantity: 1,
+      pieceWeight: 2,
+      unitCost: 350000,
+      paid: true,
+      method: 'Efectivo',
+      reason: 'Crear ciclo 3'
+    }
+  }, s.users[0]).state;
+
+  assert.equal(s.products.find(p => p.id === po1.productId).sku, '1187-ARCH-1');
+  assert.equal(s.products.find(p => p.id === po2.productId).sku, '1187-ARCH-2');
+  const active = s.products.find(p => p.sku === '1187');
+  assert.equal(active.name, 'CICLO 3 ACTIVO');
+  assert.equal(active.stock, 1);
+  assert.equal(I.inventoryMetrics(s.products, s.categories).skusCount, 1);
+});
+
+test('reverseSale on historical sale of archived product restores stock and keeps unique -ARCH SKU', () => {
+  let s = receive(seed(), { sku: '1187', name: 'VENDIDO Y AGOTADO', quantity: 1, pieceWeight: 2, unitCost: 200000 });
+  const soldProd = s.products[0];
+  soldProd.stock = 0;
+  soldProd.status = 'out_of_stock';
+  s.purchases[0].status = 'Reversada'; // simulate no active PO blocking reuse after stock hit 0
+  s.recentTransactions.push({
+    id: 'SALE-ARCH-HIST',
+    shiftId: s.cashShiftLog.shiftId,
+    date: '2026-12-01',
+    timestamp: Date.now(),
+    status: 'completed',
+    customer: 'Cliente Test',
+    paymentMethod: 'Efectivo',
+    subtotal: 600000,
+    tax: 0,
+    total: 600000,
+    items: [{
+      id: soldProd.id,
+      sku: '1187',
+      name: soldProd.name,
+      measureType: 'Unidades',
+      unit: 'g',
+      pieceWeight: 2,
+      qty: 2,
+      quantity: 2,
+      price: 300000,
+      total: 600000
+    }]
+  });
+
+  s = executeOperation(s, {
+    operationId: crypto.randomUUID(),
+    type: 'createPurchase',
+    args: {
+      supplier: 'Proveedor Uno',
+      category: 'esmeraldas',
+      sku: '1187',
+      name: 'NUEVO DUENO 1187',
+      measureType: 'Unidades',
+      quantity: 1,
+      pieceWeight: 2,
+      unitCost: 300000,
+      paid: true,
+      method: 'Efectivo',
+      reason: 'Reusar 1187'
+    }
+  }, s.users[0]).state;
+
+  const reversed = executeOperation(s, {
+    operationId: crypto.randomUUID(),
+    type: 'reverseSale',
+    args: { saleId: 'SALE-ARCH-HIST', reason: 'Devolución de venta histórica' }
+  }, s.users[0]).state;
+  coreValidation(reversed, s);
+
+  const restored = reversed.products.find(p => p.id === soldProd.id);
+  const currentOwner = reversed.products.find(p => p.sku === '1187');
+  assert.equal(restored.sku, '1187-ARCH-1');
+  assert.equal(restored.stock, 1);
+  assert.equal(restored.archived, undefined);
+  assert.notEqual(restored.status, 'inactive');
+  assert.ok(!I.isArchivedProduct(restored));
+  assert.equal(currentOwner.name, 'NUEVO DUENO 1187');
+});

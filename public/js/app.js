@@ -1181,7 +1181,7 @@ class NexusApp {
     if (!this.data || !Array.isArray(this.data.categories) || !Array.isArray(this.data.products)) return;
     this.data.categories.forEach(cat => {
       const prodsInCat = this.data.products.filter(p => {
-        if (!p || (p.isExtra && !NexusSafety.isExtraCategory(cat))) return false;
+        if (!p || NexusSafety.isArchivedProduct(p) || (p.isExtra && !NexusSafety.isExtraCategory(cat))) return false;
         const pCat = String(p.category || '').toLowerCase().trim();
         const pCatName = String(p.categoryName || '').toLowerCase().trim();
         const cId = String(cat.id || '').toLowerCase().trim();
@@ -3628,6 +3628,10 @@ class NexusApp {
         const origSku = document.getElementById('edit-prod-orig-sku')?.value?.trim();
         const p = this.findProductIdentity(id,origSku);
         if (p) {
+          if (NexusSafety.isArchivedProduct(p)) {
+            this.showToast('Este producto fue archivado al reasignar su código y no puede reactivarse.', 'warning');
+            return;
+          }
           const nextSkuVal = document.getElementById('edit-prod-sku').value.trim();
           if (nextSkuVal) {
             const dupSku = this.data.products.find(prod => String(prod.id) !== String(p.id) && NexusSafety.sku(prod.sku) === NexusSafety.sku(nextSkuVal));
@@ -4784,6 +4788,10 @@ class NexusApp {
     }
     const p = this.findProductIdentity(id,sku);
     if (!p) return;
+    if (NexusSafety.isArchivedProduct(p)) {
+      this.showToast('Este producto fue archivado al reasignar su código y no puede reactivarse.', 'warning');
+      return;
+    }
     if (NexusSafety.isChainLot(p)) {
       const purchase = (this.data.purchases || []).find(po => po.productId === p.id && !NexusLedger.inactive(po.status) && (!po.productSku || NexusSafety.sku(po.productSku) === NexusSafety.sku(p.sku)));
       if (purchase) { this.openEditPurchaseOrderModal(purchase.id); return; }
@@ -10942,7 +10950,7 @@ class NexusApp {
     this._isExportingCSV = true;
     setTimeout(() => { this._isExportingCSV = false; }, 1000);
 
-    const allProds = (this.data.products || []).filter(Boolean);
+    const allProds = (this.data.products || []).filter(p => p && !NexusSafety.isArchivedProduct(p));
     if (allProds.length === 0) {
       this.showToast('No hay productos en el inventario para exportar', 'warning');
       return;
@@ -11067,7 +11075,7 @@ class NexusApp {
   }
 
   exportInventoryExcel() {
-    const allProds = (this.data.products || []).filter(Boolean);
+    const allProds = (this.data.products || []).filter(p => p && !NexusSafety.isArchivedProduct(p));
     if (allProds.length === 0) {
       this.showToast('No hay productos en el inventario para exportar', 'warning');
       return;
@@ -11755,7 +11763,7 @@ class NexusApp {
       return isNaN(parsed) ? 0 : parsed;
     };
 
-    const allProds = (this.data.products || []).filter(Boolean);
+    const allProds = (this.data.products || []).filter(p => p && !NexusSafety.isArchivedProduct(p));
     const countAll = allProds.length;
     const countInStock = allProds.filter(p => parseNum(p.stock) > 0 && p.status !== 'out_of_stock').length;
     const countOutOfStock = allProds.filter(p => parseNum(p.stock) <= 0 || p.status === 'out_of_stock').length;
@@ -11891,6 +11899,10 @@ class NexusApp {
     }
     const p = this.findProductIdentity(id,sku);
     if (!p) return;
+    if (NexusSafety.isArchivedProduct(p)) {
+      this.showToast('Este producto archivado conserva el historial de operaciones y no se puede eliminar.', 'warning');
+      return;
+    }
     if (!confirm(`¿Está seguro de eliminar el producto "${p.name}"? Esta acción no se puede deshacer.`)) return;
 
     const oldCatId = p.category;
@@ -25070,8 +25082,9 @@ class NexusApp {
     const storeGrossProfit = storeTotalRev - storeTotalCost;
 
     // 2. Count products with POS sales
+    const visibleProducts = (this.data.products || []).filter(p => p && !NexusSafety.isArchivedProduct(p));
     let productsWithSalesCount = 0;
-    this.data.products.forEach(p => {
+    visibleProducts.forEach(p => {
       const hasSales = (this.data.recentTransactions || []).some(tx =>
         tx && tx.status !== 'Reversada' && tx.status !== 'Anulada' &&
         (tx.items || []).some(it => ((it.id && it.id === p.id) || (it.sku && it.sku === p.sku) || (it.name && p.name && it.name.trim().toLowerCase() === p.name.trim().toLowerCase())) && (Number(it.price) || 0) > 0)
@@ -25084,7 +25097,7 @@ class NexusApp {
     if (kpiGlobalEl) kpiGlobalEl.textContent = `${storeGlobalMargin > 0 ? '+' : ''}${storeGlobalMargin.toFixed(1)}%`;
 
     const kpiProductsEl = document.getElementById('inf-margen-kpi-products');
-    if (kpiProductsEl) kpiProductsEl.textContent = `${this.data.products.length} Productos`;
+    if (kpiProductsEl) kpiProductsEl.textContent = `${visibleProducts.length} Productos`;
 
     const kpiProductsSubEl = document.getElementById('inf-margen-kpi-products-sub');
     if (kpiProductsSubEl) kpiProductsSubEl.textContent = `${productsWithSalesCount} con ventas reales en POS`;
@@ -25096,7 +25109,7 @@ class NexusApp {
     if (kpiProfitEl) kpiProfitEl.textContent = `Utilidad Bruta: ${this.formatCurrency(storeGrossProfit)}`;
 
     // 4. Filter products
-    const filteredProducts = this.data.products.filter(p => {
+    const filteredProducts = visibleProducts.filter(p => {
       if (!query) return true;
       const matchSku = p.sku && p.sku.toLowerCase().includes(query);
       const matchName = p.name && p.name.toLowerCase().includes(query);
@@ -25533,7 +25546,7 @@ class NexusApp {
       elSort.value = currentOrder;
     }
 
-    const allMetrics = (this.data.products || []).filter(Boolean).map(p => this.calculateProductRadarMetrics(p)).filter(Boolean);
+    const allMetrics = (this.data.products || []).filter(p => p && !NexusSafety.isArchivedProduct(p)).map(p => this.calculateProductRadarMetrics(p)).filter(Boolean);
 
     const countTodos = allMetrics.length;
     const countAgotado = allMetrics.filter(m => m.isAgotado).length;
@@ -25647,7 +25660,7 @@ class NexusApp {
   }
 
   exportRadarStockExcel() {
-    const allMetrics = (this.data.products || []).filter(Boolean).map(p => this.calculateProductRadarMetrics(p)).filter(Boolean);
+    const allMetrics = (this.data.products || []).filter(p => p && !NexusSafety.isArchivedProduct(p)).map(p => this.calculateProductRadarMetrics(p)).filter(Boolean);
     
     let metricsToExport = allMetrics;
     if (this.currentRadarFilter === 'agotado') {
@@ -25728,7 +25741,7 @@ class NexusApp {
     // -------------------------------------------------------------------------
     // HOJA 2: EXACTAMENTE COMO PANTALLAZO 2 (Categoría, Stock total, Total ponderado)
     // -------------------------------------------------------------------------
-    const allProducts = this.data.products || [];
+    const allProducts = (this.data.products || []).filter(p => p && !NexusSafety.isArchivedProduct(p));
     const allCategories = this.data.categories || [];
     const catMap = new Map();
 
@@ -26023,7 +26036,7 @@ class NexusApp {
   populateTendenciaDatalist() {
     const dl = document.getElementById('tendencia-products-datalist');
     if (!dl || !this.data.products) return;
-    dl.innerHTML = this.data.products.map(p => {
+    dl.innerHTML = this.data.products.filter(p => p && !NexusSafety.isArchivedProduct(p)).map(p => {
       const code = this.escapeHtml(p.sku || p.id || '');
       const name = this.escapeHtml(p.name || '');
       return `<option value="${code}">${code} — ${name}</option>
@@ -26354,10 +26367,11 @@ class NexusApp {
           // Priority 1: Exact code match (SKU, barcode, ID) first, then zero-stripped SKU
           const normTerm = this.normalizeSearchStr(term);
           const cleanNormTerm = normTerm.replace(/^0+/, '');
-          const exactCodeMatch = (this.data.products || []).find(p => {
+          const posVisible = (this.data.products || []).filter(p => p && !NexusSafety.isArchivedProduct(p));
+          const exactCodeMatch = posVisible.find(p => {
             const pSku = this.normalizeSearchStr(p.sku);
             return pSku === normTerm || this.normalizeSearchStr(p.barcode) === normTerm || this.normalizeSearchStr(p.id) === normTerm;
-          }) || (cleanNormTerm ? (this.data.products || []).find(p => {
+          }) || (cleanNormTerm ? posVisible.find(p => {
             const pSku = this.normalizeSearchStr(p.sku);
             return pSku && pSku.replace(/^0+/, '') === cleanNormTerm;
           }) : null);
@@ -26372,7 +26386,7 @@ class NexusApp {
           }
 
           // Priority 2: Exactly 1 matching product for current search term
-          const filtered = (this.data.products || []).filter(p => this.matchesProductSearch(p, term));
+          const filtered = posVisible.filter(p => this.matchesProductSearch(p, term));
           if (filtered.length === 1) {
             if (this.addToCart(filtered[0].id)) {
               this.showToast(`Producto agregado: "${filtered[0].name}" [${filtered[0].sku || filtered[0].id}]`, 'success');
@@ -26543,6 +26557,7 @@ class NexusApp {
     if (!grid) return;
 
     const filtered = (this.data.products || []).filter(p => {
+      if (!p || NexusSafety.isArchivedProduct(p)) return false;
       const matchCat = searchVal !== '' || this.selectedCategory === 'all' || p.category === this.selectedCategory;
       const matchSearch = this.matchesProductSearch(p, searchVal);
       return matchCat && matchSearch;
@@ -28710,7 +28725,7 @@ class NexusApp {
           return;
         }
 
-        const filteredProds = (this.data.products || []).filter(p => this.matchesProductSearch(p, query));
+        const filteredProds = (this.data.products || []).filter(p => p && !NexusSafety.isArchivedProduct(p) && this.matchesProductSearch(p, query));
         const qLower = query.toLowerCase();
         const filteredCusts = (this.data.customers || []).filter(c => 
           String(c.name || '').toLowerCase().includes(qLower) || 
@@ -28813,7 +28828,7 @@ class NexusApp {
           e.preventDefault();
           const query = input.value.trim();
           if (!query) return;
-          const filteredProds = (this.data.products || []).filter(p => this.matchesProductSearch(p, query));
+          const filteredProds = (this.data.products || []).filter(p => p && !NexusSafety.isArchivedProduct(p) && this.matchesProductSearch(p, query));
           if (filteredProds.length > 0) {
             this.selectSearchResult(filteredProds[0].id);
           }

@@ -27,7 +27,7 @@
       const canBuy = app.canPerformAction('create','purchase');
       const canSell = app.hasPermission('pos',null);
       const esc = value => app.escapeHtml(value);
-      const lots = (app.data.products || []).filter(p => NexusSafety.isChainLot(p) && !(p.status === 'inactive' && Number(p.stock || 0) === 0 && Number(p.stockUnits || 0) === 0));
+      const lots = (app.data.products || []).filter(p => NexusSafety.isChainLot(p) && !NexusSafety.isArchivedProduct(p) && !(p.status === 'inactive' && Number(p.stock || 0) === 0 && Number(p.stockUnits || 0) === 0));
       const catOptionsMap = new Map();
       for (const p of lots) {
         const c = resolveCategory(app, p);

@@ -26,10 +26,12 @@
     const stock = Math.max(0, Number(product.stock) || 0), cost = Math.max(0, Number(product.cost) || 0);
     return round(!isPesaje(product) && !product.isExtra && weight(product) > 0 ? stock * weight(product) * cost : stock * cost, 2);
   }
+  const isArchivedProduct = p => !!(p && p.status === 'inactive' && Number(p.stock || 0) <= 0.000001 && Number(p.stockUnits || 0) <= 0 && (p.archived === true || /-ARCH-\d+$/i.test(String(p.sku || ''))));
   function inventoryMetrics(products = [], categories = []) {
+    const visible = (products || []).filter(p => p && !isArchivedProduct(p));
     let generalValue = 0, extraValue = 0, grams = 0, metalValue = 0, generalCodes = 0;
     const groups = new Map();
-    for (const product of products) {
+    for (const product of visible) {
       const value = productValue(product), physical = physicalGrams(product);
       if (isExtraInventory(product, categories)) {
         extraValue += value;
@@ -43,7 +45,7 @@
       }
     }
     const extrasByCategory = [...groups.values()].map(group => ({ ...group, value:round(group.value,2), grams:round(group.grams), units:round(group.units), averageCostPerGram:group.grams>0?round(group.value/group.grams,2):0, averageCostPerUnit:group.units>0?round(group.value/group.units,2):0 }));
-    return { inventoryValue:round(generalValue+extraValue,2), generalInventoryValue:round(generalValue,2), extrasInventoryValue:round(extraValue,2), totalGrams:round(grams), avgCostGrams:round(grams), avgCostPerGram:grams>0?Math.round(metalValue/grams):0, skusCount:products.length, generalSkusCount:generalCodes, extrasByCategory };
+    return { inventoryValue:round(generalValue+extraValue,2), generalInventoryValue:round(generalValue,2), extrasInventoryValue:round(extraValue,2), totalGrams:round(grams), avgCostGrams:round(grams), avgCostPerGram:grams>0?Math.round(metalValue/grams):0, skusCount:visible.length, generalSkusCount:generalCodes, extrasByCategory };
   }
   const isScrapGold = p => p?.materialForm === 'scrapGold';
   const validScrapWeight = (value, allowZero = false) => typeof value==='number'&&Number.isFinite(value)&&(allowZero&&value===0||value>=0.000001)&&Number.isFinite(round(value))&&Number(value.toFixed(6))===value;
@@ -118,7 +120,7 @@
     const lot=isChainLot(product)||po.inventoryMode==='chainLot';
     return {extra,lot,measureType,quantity,pieceWeight:extra?0:pieceWeight,grams:extra?0:measureType==='Pesaje'?quantity:round(quantity*pieceWeight),editable:!!product&&!extra&&!lot&&product.id===po.productId};
   }
-  const api = { factor, round, weight, isPesaje, sku, replenishment, restoreQuantity, historicalCost, isChainLot, assertLot, lotMovement, lotItem, categoryFor, isExtraCategory, isExtraInventory, physicalGrams, productValue, inventoryMetrics, purchaseWeightInfo, isScrapGold, scrapCategoryTotals, validScrapWeight, parseGramInput };
+  const api = { factor, round, weight, isPesaje, sku, replenishment, restoreQuantity, historicalCost, isChainLot, assertLot, lotMovement, lotItem, categoryFor, isExtraCategory, isExtraInventory, isArchivedProduct, physicalGrams, productValue, inventoryMetrics, purchaseWeightInfo, isScrapGold, scrapCategoryTotals, validScrapWeight, parseGramInput };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.NexusSafety = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
