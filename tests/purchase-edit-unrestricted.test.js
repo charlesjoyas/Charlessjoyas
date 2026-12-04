@@ -116,7 +116,7 @@ test('editPurchase updates product SKU across product, active purchases, and his
   assert.equal(reversed.state.products[0].stock, 2);
 });
 
-test('editPurchase rejects duplicate SKU already used by a different product', () => {
+test('editPurchase rejects duplicate SKU already used by an active product', () => {
   let s = receive(seed(), { sku: '1188' });
   s = receive(s, { sku: '1189', name: 'Otra joya' });
   const po1 = s.purchases.find(p => p.productSku === '1188');
@@ -124,7 +124,7 @@ test('editPurchase rejects duplicate SKU already used by a different product', (
     operationId: crypto.randomUUID(),
     type: 'editPurchase',
     args: { purchaseId: po1.id, productSku: '1189', reason: 'Duplicado' }
-  }, s.users[0]), /ya pertenece a otro producto/);
+  }, s.users[0]), /ya está en uso por el producto activo/);
 });
 
 test('editPurchase allows changing category between jewelry categories and Extra <-> Jewelry from purchase order', () => {
@@ -436,4 +436,218 @@ test('onEditPOQtyOrCostChange after switching Extra -> Jewelry preserves grams a
 
   assert.equal(Number(doc.getElementById('edit-po-grams').value), 2);
   assert.equal(Number(doc.getElementById('edit-po-total').value), 400000);
+});
+
+test('editPurchase allows reusing SKU of a reversed purchase and keeps subsequent POS sales valid', async () => {
+  let s = receive(seed(), {
+    sku: '1187',
+    name: 'PULSERA FOTOGRABADA',
+    category: 'fotograbados',
+    measureType: 'Unidades',
+    quantity: 1,
+    pieceWeight: 0,
+    unitCost: 300000
+  });
+  const revPo = s.purchases[0];
+  s = executeOperation(s, {
+    operationId: crypto.randomUUID(),
+    type: 'reversePurchase',
+    args: { purchaseId: revPo.id, reason: 'Ingreso errado' }
+  }, s.users[0]).state;
+  s = receive(s, {
+    sku: '1188',
+    name: 'ANILLO ESMERALDA',
+    category: 'esmeraldas',
+    measureType: 'Unidades',
+    quantity: 2,
+    pieceWeight: 2,
+    unitCost: 250000
+  });
+  const activePo = s.purchases.find(p => p.productSku === '1188');
+  const before = clone(s);
+  const edited = executeOperation(s, {
+    operationId: crypto.randomUUID(),
+    type: 'editPurchase',
+    args: { purchaseId: activePo.id, productSku: '1187', reason: 'Reasignar código de compra reversada' }
+  }, s.users[0]);
+  coreValidation(edited.state, before);
+
+  const deadProd = edited.state.products.find(p => p.id === revPo.productId);
+  const movedProd = edited.state.products.find(p => p.id === activePo.productId);
+  assert.equal(deadProd.originalSku, '1187');
+  assert.equal(deadProd.sku, '1187-ARCH-1');
+  assert.equal(deadProd.status, 'inactive');
+  assert.equal(movedProd.sku, '1187');
+  assert.equal(edited.state.purchases.find(p => p.id === activePo.id).productSku, '1187');
+
+  // Verify global SKU uniqueness in state-api POST (POS sale) passes with HTTP 200
+  const mem = memoryApi(edited.state);
+  const cookie = await mem.login('admin');
+  const next = clone(mem.state);
+  const saleProd = next.products.find(p => p.id === movedProd.id);
+  saleProd.stock = 1;
+  saleProd.status = 'low_stock';
+  next.cashShiftLog.cashInBox = (next.cashShiftLog.cashInBox || 0) + 1200000;
+  next.recentTransactions.unshift({
+    id: 'SALE-REUSED-1187',
+    shiftId: next.cashShiftLog.shiftId,
+    date: '2026-12-04',
+    timestamp: Date.now(),
+    status: 'completed',
+    customer: 'Cliente Test',
+    paymentMethod: 'Efectivo',
+    subtotal: 1200000,
+    tax: 0,
+    total: 1200000,
+    items: [{
+      id: saleProd.id,
+      sku: saleProd.sku,
+      name: saleProd.name,
+      measureType: 'Unidades',
+      unit: 'g',
+      pieceWeight: 2,
+      qty: 2,
+      quantity: 2,
+      price: 600000,
+      total: 1200000
+    }]
+  });
+  const postRes = await mem.request('post', { data: next, baseUpdatedAt: mem.state.updatedAt }, cookie);
+  assert.equal(postRes.statusCode, 200, JSON.stringify(postRes.body));
+  assert.equal(postRes.body.success, true);
+});
+
+test('editPurchase allows reusing SKU and lotCode of a reversed chainLot through state-api operation', async () => {
+  let s = seed();
+  s = executeOperation(s, {
+    operationId: crypto.randomUUID(),
+    type: 'createPurchase',
+    args: {
+      supplier: 'Proveedor Uno',
+      category: 'oro18k',
+      sku: 'LOT 300',
+      name: 'LOTE CADENAS REVERSADO',
+      measureType: 'Pesaje',
+      inventoryMode: 'chainLot',
+      lotCode: 'LOTE-300',
+      unitCount: 5,
+      quantity: 25,
+      pieceWeight: 0,
+      unitCost: 200000,
+      paid: true,
+      method: 'Efectivo',
+      reason: 'Ingreso inicial lote'
+    }
+  }, s.users[0]).state;
+  const revLotPo = s.purchases[0];
+  s = executeOperation(s, {
+    operationId: crypto.randomUUID(),
+    type: 'reversePurchase',
+    args: { purchaseId: revLotPo.id, reason: 'Reversar lote' }
+  }, s.users[0]).state;
+  s = receive(s, { sku: '1190', name: 'ANILLO NUEVO' });
+  const activePo = s.purchases.find(p => p.productSku === '1190');
+
+  const mem = memoryApi(s, { chainLotsEnabled: true });
+  const cookie = await mem.login('admin');
+  const opRes = await mem.request('operation', {
+    type: 'editPurchase',
+    operationId: crypto.randomUUID(),
+    baseUpdatedAt: mem.state.updatedAt,
+    args: { purchaseId: activePo.id, productSku: 'LOT 300', reason: 'Reusar SKU de lote reversado' }
+  }, cookie);
+  assert.equal(opRes.statusCode, 200, JSON.stringify(opRes.body));
+  const deadLot = mem.state.products.find(p => p.id === revLotPo.productId);
+  assert.equal(deadLot.originalSku, 'LOT 300');
+  assert.equal(deadLot.sku, 'LOT 300-ARCH-1');
+  assert.equal(deadLot.originalLotCode, 'LOTE-300');
+  assert.equal(deadLot.lotCode, 'LOTE-300-ARCH-1');
+  assert.equal(deadLot.status, 'inactive');
+  assert.equal(mem.state.products.find(p => p.id === activePo.productId).sku, 'LOT 300');
+});
+
+test('editPurchase allows reusing SKU of an inactive zero-stock manual product without purchases', () => {
+  let s = seed();
+  s.products.push({
+    id: 'PRD-DEAD-MAN',
+    sku: '1195',
+    name: 'PRODUCTO INACTIVO',
+    measureType: 'Unidades',
+    weightUnit: 'u.',
+    unit: 'u.',
+    pieceWeight: 1,
+    weight: 1,
+    category: 'oro18k',
+    categoryName: 'ORO 18K',
+    cost: 100000,
+    stock: 0,
+    price: 0,
+    minStock: 1,
+    status: 'inactive'
+  });
+  s = receive(s, { sku: '1196' });
+  const po = s.purchases[0];
+  const edited = executeOperation(s, {
+    operationId: crypto.randomUUID(),
+    type: 'editPurchase',
+    args: { purchaseId: po.id, productSku: '1195', reason: 'Reusar código inactivo' }
+  }, s.users[0]);
+  coreValidation(edited.state, s);
+  assert.equal(edited.state.products.find(p => p.id === 'PRD-DEAD-MAN').sku, '1195-ARCH-1');
+  assert.equal(edited.state.products.find(p => p.id === po.productId).sku, '1195');
+});
+
+test('editPurchase blocks reusing SKU of a sold-out product that still has an active purchase', () => {
+  let s = receive(seed(), { sku: '1191', name: 'AGOTADO CON COMPRA ACTIVA' });
+  s.products[0].stock = 0;
+  s.products[0].status = 'out_of_stock';
+  s = receive(s, { sku: '1192', name: 'OTRA JOYA' });
+  const po2 = s.purchases.find(p => p.productSku === '1192');
+  assert.throws(() => executeOperation(s, {
+    operationId: crypto.randomUUID(),
+    type: 'editPurchase',
+    args: { purchaseId: po2.id, productSku: '1191', reason: 'Debe bloquear por compra activa' }
+  }, s.users[0]), /ya está en uso por la compra activa/);
+});
+
+test('createPurchase allows reusing SKU of a reversed purchase in a different category', () => {
+  let s = receive(seed(), {
+    sku: '1187',
+    name: 'PULSERA FOTOGRABADA',
+    category: 'fotograbados',
+    measureType: 'Unidades',
+    quantity: 1,
+    pieceWeight: 0,
+    unitCost: 300000
+  });
+  const revPo = s.purchases[0];
+  s = executeOperation(s, {
+    operationId: crypto.randomUUID(),
+    type: 'reversePurchase',
+    args: { purchaseId: revPo.id, reason: 'Ingreso errado' }
+  }, s.users[0]).state;
+  const created = executeOperation(s, {
+    operationId: crypto.randomUUID(),
+    type: 'createPurchase',
+    args: {
+      supplier: 'Proveedor Uno',
+      category: 'esmeraldas',
+      sku: '1187',
+      name: 'ANILLO ESMERALDA REUSADO',
+      measureType: 'Unidades',
+      quantity: 1,
+      pieceWeight: 3,
+      unitCost: 400000,
+      paid: true,
+      method: 'Efectivo',
+      reason: 'Reusar SKU en categoría distinta'
+    }
+  }, s.users[0]);
+  coreValidation(created.state, s);
+  const dead = created.state.products.find(p => p.id === revPo.productId);
+  const fresh = created.state.products.find(p => p.id !== revPo.productId && p.sku === '1187');
+  assert.equal(dead.sku, '1187-ARCH-1');
+  assert.equal(dead.status, 'inactive');
+  assert.equal(fresh.category, 'esmeraldas');
+  assert.equal(fresh.stock, 1);
 });
