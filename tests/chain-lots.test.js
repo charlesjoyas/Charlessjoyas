@@ -156,12 +156,12 @@ for(const method of ['Efectivo','Tarjeta Débito','Tarjeta Crédito','Transferen
 test('lot ordinary purchase form preview and supplier credit agree exactly',async()=>{
   const h=fixture(),submit=orderForm(h);h.app.updatePurchaseCalculations();
   assert.equal(h.context.document.getElementById('po-preview-total').textContent,h.app.formatCurrency(15778125));
-  assert.equal(h.context.document.getElementById('po-preview-grams').textContent,'12 cadenas · 37.125 g');
+  assert.equal(h.context.document.getElementById('po-preview-grams').textContent,'12 piezas · 37.125 g');
   const api=await connectOperations(h,{chainLotsEnabled:true});await submit();const s=api.state;assert.equal(s.purchases[0].paymentStatus,'Pendiente');assert.equal(s.suppliers[0].creditBalance,15778125);assert.equal(s.abonosCompras.length,0);assert.equal(s.purchases[0].measureType,'Pesaje');
 });
 test('lot receipt form requires code, whole chains and valid grams before submitting',async()=>{
   for(const fields of [{'po-lot-code':''},{'po-lot-units':'1.5'},{'po-quantity':'1,234.50'},{'po-quantity':'0'},{'po-quantity':'.1234567'}]){
-    const h=fixture(),submit=orderForm(h,fields),api=await connectOperations(h,{chainLotsEnabled:true}),before=api.state;await submit();assert.deepEqual(api.state,before);assert.ok(h.app.events.some(([msg])=>msg.includes('cadenas enteras')));
+    const h=fixture(),submit=orderForm(h,fields),api=await connectOperations(h,{chainLotsEnabled:true}),before=api.state;await submit();assert.deepEqual(api.state,before);assert.ok(h.app.events.some(([msg])=>msg.includes('piezas enteras')));
   }
 });
 test('lot category selection cannot silently switch to regular unit purchases',()=>{
@@ -174,7 +174,7 @@ test('changing measure hides lot fields and prevents unit counts carrying into a
 });
 test('purchase table and normal Excel exports distinguish chain count from grams and identify the lot',async()=>{
   const h=fixture(),submit=orderForm(h),api=await connectOperations(h,{chainLotsEnabled:true});await submit();h.app.data=publicState(api.state);
-  const nodes=h.inputs({'fin-compras-tbody':''});h.App.prototype.renderFinComprasTable.call(h.app);assert.match(nodes['fin-compras-tbody'].innerHTML,/12 cadenas/);assert.doesNotMatch(nodes['fin-compras-tbody'].innerHTML,/37.125 ítems/);
+  const nodes=h.inputs({'fin-compras-tbody':''});h.App.prototype.renderFinComprasTable.call(h.app);assert.match(nodes['fin-compras-tbody'].innerHTML,/12 piezas/);assert.doesNotMatch(nodes['fin-compras-tbody'].innerHTML,/37.125 ítems/);
   const exports=[];h.app._downloadExcelWorkbook=xml=>exports.push(xml);
   h.app.exportPurchasesExcel();h.app.exportLibroCompletoComprasYAbonosExcel();assert.equal(exports.length,2);
   for(const xml of exports){assert.match(xml,/Lote PO-LOT-001/);assert.match(xml,/<Data ss:Type="Number">12<\/Data>/);assert.match(xml,/<Data ss:Type="Number">37\.125<\/Data>/);}
@@ -184,4 +184,71 @@ for(const sequence of [['P1','P2'],['P2','P1','P2']])test(`sale modal enables lo
   const nodes=h.inputs({'pos-add-product-id':'','pos-add-chain-units-group':'','pos-add-chain-units':'1','pos-add-qty-input':'','pos-add-custom-price-input':'','pos-add-total-sale-input':''});
   for(const id of sequence){h.app.openAddToCartModal(id);const isLot=id==='P1';assert.equal(nodes['pos-add-chain-units'].disabled,!isLot);assert.equal(nodes['pos-add-chain-units'].required,isLot);assert.equal(nodes['pos-add-chain-units-group'].hidden,!isLot);assert.equal(nodes['pos-add-chain-units'].max,isLot?'50':'');assert.equal(nodes['pos-add-chain-units'].value,isLot?2:'');}
   assert.equal(h.app.cart.length,1);assert.equal(h.app.cart[0].unitCount,2);assert.equal(h.app.cart[0].qty,7.6);
+});
+
+test('general lots support multiple jewelry categories (rings, emeralds, national) with exact stockUnits, grams and reversal', async () => {
+  const s = fixture().seed;
+  for (const cat of [
+    { id: 'esmeraldas', name: 'ESMERALDAS', type: 'gold', measureType: 'Pesaje' },
+    { id: 'nacional', name: 'NACIONAL', type: 'gold', measureType: 'Pesaje' }
+  ]) {
+    if (!s.categories.some(c => c.id === cat.id)) s.categories.push(cat);
+  }
+  const api = memoryApi(s, { chainLotsEnabled: true });
+  const cookie = await api.login();
+
+  let r = await command(api, cookie, 'createPurchase', {
+    ...receipt(),
+    category: 'esmeraldas',
+    sku: 'LOT-ESM-01',
+    lotCode: 'LOTE-ESM-2026',
+    name: 'Lote Anillos Esmeralda 18K',
+    unitCount: 10,
+    quantity: 25.5,
+    unitCost: 300000
+  });
+  assert.equal(r.statusCode, 200, r.body.error);
+
+  r = await command(api, cookie, 'createPurchase', {
+    ...receipt(),
+    category: 'nacional',
+    sku: 'LOT-ANI-01',
+    lotCode: 'LOTE-ANI-2026',
+    name: 'Lote Anillos Nacional',
+    unitCount: 8,
+    quantity: 16,
+    unitCost: 220000
+  });
+  assert.equal(r.statusCode, 200, r.body.error);
+
+  assert.equal(api.state.products.length, 2);
+  const esmLot = api.state.products.find(p => p.sku === 'LOT-ESM-01');
+  const aniLot = api.state.products.find(p => p.sku === 'LOT-ANI-01');
+  assert.equal(esmLot.category, 'esmeraldas');
+  assert.equal(esmLot.stockUnits, 10);
+  assert.equal(esmLot.stock, 25.5);
+  assert.equal(aniLot.category, 'nacional');
+  assert.equal(aniLot.stockUnits, 8);
+  assert.equal(aniLot.stock, 16);
+
+  // Sell 2 pieces / 5.1g from emeralds lot via frontend flow
+  const h = fixture();
+  h.app.data = clone(api.state);
+  h.app.currentUser = h.app.data.users[0];
+  h.app.selectedPayMethod = 'cash';
+  h.inputs({ 'cash-received-input': 2040000 });
+  const connected = await connectOperations(h, { chainLotsEnabled: true });
+  h.app.data = publicState(api.state);
+  h.app.currentUser = h.app.data.users[0];
+  h.app._lastServerUpdatedAt = api.state.updatedAt;
+  assert.equal(h.app.addToCart(esmLot.id, 5.1, 400000, 2), true);
+  await h.app.runMutation(() => h.app.processPaymentSuccess());
+  assert.equal(connected.state.products.find(p => p.id === esmLot.id).stockUnits, 8, JSON.stringify(h.app.events));
+  assert.equal(connected.state.products.find(p => p.id === esmLot.id).stock, 20.4);
+
+  const tx = connected.state.recentTransactions[0];
+  const rev = await command(connected, cookie, 'reverseSale', { saleId: tx.id, reason: 'Devolver piezas de lote esmeraldas' });
+  assert.equal(rev.statusCode, 200, rev.body.error);
+  assert.equal(connected.state.products.find(p => p.id === esmLot.id).stockUnits, 10);
+  assert.equal(connected.state.products.find(p => p.id === esmLot.id).stock, 25.5);
 });

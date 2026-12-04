@@ -3273,7 +3273,7 @@
           <input type="hidden" id="pos-add-product-id">
 
           <div id="pos-add-chain-units-group" class="form-group" hidden>
-            <label class="form-label" for="pos-add-chain-units">Cadenas a vender (unidades completas)</label>
+            <label class="form-label" for="pos-add-chain-units">Piezas a vender (unidades completas)</label>
             <input id="pos-add-chain-units" class="form-control" type="number" min="1" step="1" value="1" disabled>
             <small>Digita abajo el peso real conjunto. Usa punto o coma decimal, sin separadores de miles.</small>
           </div>
@@ -4708,14 +4708,14 @@
             <select id="po-measure-type" class="form-select" onchange="app.onPurchaseMeasureTypeChange()" style="font-weight:600;">
               <option value="Pesaje" selected>Pesaje (Gramos)</option>
               <option value="Unidades">Unidades (Piezas)</option>
-              <option id="po-chain-lot-option" value="chainLot" hidden disabled>Lote de cadenas (unidades + gramos)</option>
+              <option id="po-chain-lot-option" value="chainLot" hidden disabled>Lote de piezas (unidades + gramos)</option>
             </select>
           </div>
 
           <!-- 3. CANTIDAD Y 4. COSTO EN 2 COLUMNAS -->
           <div id="po-lot-fields" class="grid-2" hidden style="margin-bottom:0.75rem;">
-            <div class="form-group"><label class="form-label" for="po-lot-code">Código del lote *</label><input id="po-lot-code" class="form-input" maxlength="80" placeholder="LOTE-CAD-001" disabled><small>Otro lote físico requiere otro código de producto.</small></div>
-            <div class="form-group"><label class="form-label" for="po-lot-units">Cadenas recibidas *</label><input id="po-lot-units" class="form-input" type="number" min="1" step="1" oninput="app.updatePurchaseCalculations()" disabled><small>Peso total abajo: punto o coma decimal, sin separadores de miles.</small></div>
+            <div class="form-group"><label class="form-label" for="po-lot-code">Código del lote *</label><input id="po-lot-code" class="form-input" maxlength="80" placeholder="Ej: LOTE-CAD-001 / LOTE-ANI-001 / LOTE-ESM-001" disabled><small>Otro lote físico requiere otro código de producto.</small></div>
+            <div class="form-group"><label class="form-label" for="po-lot-units">Piezas recibidas *</label><input id="po-lot-units" class="form-input" type="number" min="1" step="1" oninput="app.updatePurchaseCalculations()" disabled><small>Peso total abajo: punto o coma decimal, sin separadores de miles.</small></div>
           </div>
           <div class="grid-2" style="margin-bottom: 0.75rem;">
             <div class="form-group">

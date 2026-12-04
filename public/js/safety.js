@@ -100,7 +100,7 @@
   }
   function lotMovement(product, grams, units, direction = -1) {
     assertLot(product);
-    if (!isChainLot(product) || ![-1,1].includes(direction) || typeof grams !== 'number' || !Number.isFinite(grams) || grams <= 0 || Math.abs(round(grams)-grams)>1e-9 || typeof units !== 'number' || !Number.isSafeInteger(units) || units <= 0) throw lotError('Indica gramos positivos (hasta seis decimales) y un número entero de cadenas.');
+    if (!isChainLot(product) || ![-1,1].includes(direction) || typeof grams !== 'number' || !Number.isFinite(grams) || grams <= 0 || Math.abs(round(grams)-grams)>1e-9 || typeof units !== 'number' || !Number.isSafeInteger(units) || units <= 0) throw lotError('Indica gramos positivos (hasta seis decimales) y un número entero de piezas.');
     const result = { stock: round(product.stock + direction * grams), stockUnits: product.stockUnits + direction * units };
     assertLot({ ...product, ...result });
     return result;

@@ -334,7 +334,7 @@ class NexusApp {
     const lotArgs=lot?{inventoryMode:'chainLot',lotCode:document.getElementById('po-lot-code')?.value?.trim(),unitCount:Number(document.getElementById('po-lot-units')?.value)}:{};
     if(lot){
       if(!window.NexusChainLots?.enabled)throw new Error('Los lotes no están habilitados en este entorno.');
-      if(!lotArgs.lotCode||!Number.isSafeInteger(lotArgs.unitCount)||lotArgs.unitCount<=0||!(this.readPurchaseQuantity()>0))throw new Error('Completa el código de lote, las cadenas enteras y el peso real total (hasta seis decimales).');
+      if(!lotArgs.lotCode||!Number.isSafeInteger(lotArgs.unitCount)||lotArgs.unitCount<=0||!(this.readPurchaseQuantity()>0))throw new Error('Completa el código de lote, las piezas enteras y el peso real total (hasta seis decimales).');
       const category=this.data.categories.find(c=>c.id===document.getElementById('po-category-select')?.value);
       if(!category||category.type==='extras'||category.isExtra)throw new Error('Selecciona una categoría de joyería por pesaje para el lote.');
     }
@@ -4107,7 +4107,7 @@ class NexusApp {
     }
     if (gramsPreview) {
       if (isPesaje) {
-        gramsPreview.textContent = lot?`${Number(document.getElementById('po-lot-units')?.value)||0} cadenas · ${Number.isFinite(totalGrams)?totalGrams:0} g`:`${this.formatNumberWithCommas(totalGrams, true)} g`;
+        gramsPreview.textContent = lot?`${Number(document.getElementById('po-lot-units')?.value)||0} piezas · ${Number.isFinite(totalGrams)?totalGrams:0} g`:`${this.formatNumberWithCommas(totalGrams, true)} g`;
       } else {
         gramsPreview.textContent = pieceGrams > 0 
           ? `${this.formatNumberWithCommas(totalGrams, true)} g (${this.formatNumberWithCommas(quantity)} u.)`
@@ -9925,7 +9925,7 @@ class NexusApp {
       const prodDisplay = po.productName ? `
         <div style="font-weight:700; color:var(--text-main); font-size:0.92rem;">${this.escapeHtml(po.productName)}</div>
         ${po.materialForm==='scrapGold'?`<div class="text-xs">Chatarra · ${{italiano:'Italiano',nacional:'Nacional'}[po.scrapOrigin]||'Sin clasificar (anterior)'}</div>`:''}
-        ${po.inventoryMode==='chainLot'?`<div class="text-xs">Lote ${this.escapeHtml(po.lotCode)} · ${po.unitCount} cadenas</div>`:''}
+        ${po.inventoryMode==='chainLot'?`<div class="text-xs">Lote ${this.escapeHtml(po.lotCode)} · ${po.unitCount} piezas</div>`:''}
         <div class="text-xs" style="color:var(--text-muted);">${po.productSku ? `<span style="font-family:monospace; font-weight:700; color:var(--brand-primary);">${this.escapeHtml(po.productSku)}</span> · ` : ''}${this.escapeHtml(po.supplier || '')}</div>
       ` : `<div style="font-weight:700; color:var(--text-main);">${this.escapeHtml(po.supplier || 'Proveedor')}</div>`;
 
@@ -9948,7 +9948,7 @@ class NexusApp {
           <td>${this.escapeHtml(po.date)}</td>
           <td>
             <div style="display:flex; align-items:center; flex-wrap:wrap; gap:3px;">
-              <span class="font-bold">${po.inventoryMode==='chainLot'?`${po.unitCount} cadenas`:`${qty} ítems`}</span>
+              <span class="font-bold">${po.inventoryMode==='chainLot'?`${po.unitCount} piezas`:`${qty} ítems`}</span>
               ${gramsDisplay}
             </div>
             ${unitCost ? `<div class="text-xs" style="color:var(--text-muted); margin-top:2px;">${costLabel}</div>` : ''}
@@ -20661,7 +20661,7 @@ class NexusApp {
     const isVenta = type === 'venta';
 
     const itemsRowsHtml = items.map(item => {
-      const name = this.escapeHtml(item.name || 'Producto Joya') + (item.inventoryMode === 'chainLot' ? `<br><small>Lote ${this.escapeHtml(item.lotCode)} · ${Number(item.unitCount)} cadenas · ${this.escapeHtml(item.formattedQty || String(item.qty) + ' g')}</small>` : '');
+      const name = this.escapeHtml(item.name || 'Producto Joya') + (item.inventoryMode === 'chainLot' ? `<br><small>Lote ${this.escapeHtml(item.lotCode)} · ${Number(item.unitCount)} piezas · ${this.escapeHtml(item.formattedQty || String(item.qty) + ' g')}</small>` : '');
       const sku = item.sku || item.product?.sku || item.productSku || (item.product?.id ? item.product.id : '');
       const codePrefix = sku ? `[${this.escapeHtml(sku)}] ` : '';
       const qtyStr = item.formattedQty || `${item.qty || 1}`;
@@ -26703,7 +26703,7 @@ class NexusApp {
     if (elName) elName.textContent = p.name;
     if (elSku) elSku.textContent = `Código: ${p.sku || p.id}${NexusSafety.isChainLot(p) ? ' · Lote: ' + p.lotCode : ''}`;
     if (elCat) elCat.textContent = (cat?.name || p.categoryName || p.category || 'General')+(NexusSafety.isScrapGold(p)?' · '+({italiano:'Italiano',nacional:'Nacional'}[p.scrapOrigin]||'Sin clasificar'):'');
-    if (elStock) elStock.textContent = NexusSafety.isChainLot(p) ? `${p.stockUnits} cadenas · ${p.stock} g` : isUnitWithWeight ? `Stock: ${stockNum} u. (${maxAvailableQty} g)` : `Stock: ${stockNum} ${unit}`;
+    if (elStock) elStock.textContent = NexusSafety.isChainLot(p) ? `${p.stockUnits} piezas · ${p.stock} g` : isUnitWithWeight ? `Stock: ${stockNum} u. (${maxAvailableQty} g)` : `Stock: ${stockNum} ${unit}`;
     if (elPill) {
       if (isPesaje) {
         elPill.textContent = '⚖️ Pesaje';
@@ -27010,7 +27010,7 @@ class NexusApp {
     const pId = document.getElementById('pos-add-product-id')?.value;
     const p = this.data.products.find(item => item.id === pId);
     if (!input || !p) return;
-    if (NexusSafety.isChainLot(p)) { this.showToast('Digita el peso real de las cadenas seleccionadas.', 'info'); return; }
+    if (NexusSafety.isChainLot(p)) { this.showToast('Digita el peso real de las piezas seleccionadas.', 'info'); return; }
 
     const isPesaje = (p.measureType || 'Pesaje') === 'Pesaje';
     const pWeight = parseFloat(String(p.pieceWeight !== undefined && p.pieceWeight !== null ? p.pieceWeight : (p.weight || 0)).replace(',', '.')) || 0;
@@ -27348,7 +27348,7 @@ class NexusApp {
               </div>
               <div class="cart-item-sku">
                 <span>Código: ${this.escapeHtml(item.product.sku || item.product.code || item.product.id)}</span>
-                ${NexusSafety.isChainLot(item.product) ? `<strong>${item.unitCount} cadenas · Lote ${this.escapeHtml(item.product.lotCode)}</strong>` : ''}
+                ${NexusSafety.isChainLot(item.product) ? `<strong>${item.unitCount} piezas · Lote ${this.escapeHtml(item.product.lotCode)}</strong>` : ''}
                 ${isUnitWithWeight ? `
                   <span class="badge" style="background:#FEF3C7; color:#B45309; font-size:0.68rem; font-weight:700; padding:1px 5px; margin-left:4px;" title="Peso: ${pWeight} g/u (${unitsCount} u. = ${(Math.round(item.qty * 100) / 100)} g)">
                     ⚖️ ${pWeight} g/u. (${unitsCount} u.)
@@ -27470,7 +27470,7 @@ class NexusApp {
           <div style="text-align:right;">
             <div style="font-weight:800; font-size:0.92rem; color:var(--text-main);">${this.formatCurrency(itemSubtotal)}</div>
             <div style="font-size:0.75rem; font-weight:700; color:${isPesaje ? '#D97706' : '#4F46E5'};">
-              ${NexusSafety.isChainLot(item.product) ? `${item.unitCount} cadenas · Lote ${this.escapeHtml(item.product.lotCode)} · ${item.qty} g` : isPesaje ? `⚖️ ${this.formatNumberWithCommas(item.qty, true)} ${unit} a vender` : (isUnitWithWeight ? `📦 ${unitsCount} u. (⚖️ ${this.formatNumberWithCommas(item.qty, true)} g)` : `📦 ${item.qty} u. a vender`)}
+              ${NexusSafety.isChainLot(item.product) ? `${item.unitCount} piezas · Lote ${this.escapeHtml(item.product.lotCode)} · ${item.qty} g` : isPesaje ? `⚖️ ${this.formatNumberWithCommas(item.qty, true)} ${unit} a vender` : (isUnitWithWeight ? `📦 ${unitsCount} u. (⚖️ ${this.formatNumberWithCommas(item.qty, true)} g)` : `📦 ${item.qty} u. a vender`)}
             </div>
           </div>
         </div>

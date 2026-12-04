@@ -263,7 +263,7 @@ async function compareAndSwapStore(expected, data, previous, options={}) {
   saveLocalDb(data);
   return true;
 }
-const chainLotsEnabled = process.env.NEXUS_ENABLE_CHAIN_LOTS === '1';
+const chainLotsEnabled = process.env.NEXUS_ENABLE_CHAIN_LOTS !== '0';
 const scrapGoldEnabled = process.env.NEXUS_ENABLE_SCRAP_GOLD !== '0' && (!!process.env.VERCEL || (process.env.NEXUS_LOCAL_ONLY === '1' && process.env.NEXUS_ENABLE_SCRAP_GOLD === '1'));
 const {createPushService}=require('./lib/web-push');
 const {waitUntil}=require('@vercel/functions');
