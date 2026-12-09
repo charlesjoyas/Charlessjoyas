@@ -927,3 +927,60 @@ test('CRM catalogSearch excludes archived SKU records and exposes active owner c
     assert.equal(body.products[0].name, 'ANILLO ESMERALDA VIGENTE');
   });
 });
+
+test('buildPublicCatalogSummary matches 2-digit lengths like 50 cm / 45 cm and computes estimatedTotalCop per gram', () => {
+  const { state } = buildHarness();
+  state.products.push(
+    {
+      id: 'PRD-CAD-50',
+      sku: 'C50',
+      name: 'Cadena Cubana 50 cm',
+      category: 'oro18k',
+      categoryName: 'Oro 18K Nacional',
+      measureType: 'Pesaje',
+      weightUnit: 'g',
+      stock: 8.2,
+      cost: 350000,
+      price: 0,
+      status: 'active'
+    },
+    {
+      id: 'PRD-CAD-45',
+      sku: 'C45',
+      name: 'Cadena Cucchi 45 cm',
+      category: 'oro18k',
+      categoryName: 'Oro 18K Nacional',
+      measureType: 'Pesaje',
+      weightUnit: 'g',
+      stock: 4.57,
+      cost: 350000,
+      price: 0,
+      status: 'active'
+    },
+    {
+      id: 'PRD-GUCCI',
+      sku: 'CGU',
+      name: 'Cadena Gucci 3 Oros',
+      category: 'oro14k',
+      categoryName: 'Oro 18K Nacional',
+      measureType: 'Pesaje',
+      weightUnit: 'g',
+      stock: 6.66,
+      cost: 350000,
+      price: 430000,
+      status: 'active'
+    }
+  );
+
+  const res50 = buildPublicCatalogSummary(state, '50 cm por ejemplo, cuales tienes', ['cadenas en oro nacional']);
+  assert.ok(res50.products.some(p => p.name === 'Cadena Cubana 50 cm'));
+
+  const res45 = buildPublicCatalogSummary(state, 'Y de 45 cm?', ['50 cm por ejemplo']);
+  assert.ok(res45.products.some(p => p.name === 'Cadena Cucchi 45 cm'));
+
+  const resGucci = buildPublicCatalogSummary(state, 'Cadena Gucci 3 Oros', []);
+  const gucci = resGucci.products.find(p => p.name === 'Cadena Gucci 3 Oros');
+  assert.ok(gucci);
+  assert.equal(gucci.priceUnit, 'por gramo (/g)');
+  assert.equal(gucci.estimatedTotalCop, Math.round(6.66 * 430000));
+});
