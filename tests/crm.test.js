@@ -1,0 +1,929 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const express = require('express');
+const { createStateApi } = require('../lib/state-api');
+const { createCrmService, createMemoryCrmStorage, buildPublicCatalogSummary } = require('../lib/crm-service');
+const { createLocalFileCrmStorage } = require('../lib/crm-storage');
+const { demoSeed } = require('../scripts/crm-local');
+
+function buildHarness(options = {}) {
+  const state = demoSeed();
+  const storage = options.storage || createMemoryCrmStorage();
+  const outboundCalls = [];
+  const fetchImpl = options.fetchImpl || (async (url, init) => {
+    outboundCalls.push({ url, init: { ...init, body: init?.body ? JSON.parse(init.body) : null } });
+    if (String(url).includes('graph.facebook.com')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ messages: [{ id: `wamid.out.${outboundCalls.length}` }] })
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        model: 'deepseek-chat',
+        choices: [{ message: { content: '¡Hola! Tenemos Cadena Cartier Oro 18K Italiano disponible a $ 620.000 COP/g.' } }]
+      })
+    };
+  });
+
+  const crmService = createCrmService({
+    storage,
+    readStore: async () => JSON.parse(JSON.stringify(state)),
+    getAiKey: async () => options.aiKey || '',
+    fetchImpl,
+    env: options.env || {}
+  });
+
+  const stateApi = createStateApi({
+    read: async () => JSON.parse(JSON.stringify(state)),
+    compareAndSwap: async () => true,
+    secret: 'crm-test-signing-secret-with-more-than-32-chars'
+  });
+
+  const app = express();
+  app.use(express.json({ verify: (req, _res, buf) => { req.rawBody = buf; } }));
+  app.get('/api/crm/whatsapp-webhook', async (req, res) => {
+    try { res.status(200).type('text/plain').send(await crmService.verifyWebhook(req.query)); }
+    catch (err) { res.status(err.status || 403).json({ error: err.message }); }
+  });
+  app.post('/api/crm/whatsapp-webhook', async (req, res) => {
+    try { res.json(await crmService.handleMetaWebhook({ body: req.body, rawBody: req.rawBody, signature: req.headers['x-hub-signature-256'] })); }
+    catch (err) { res.status(err.status || 500).json({ error: err.message }); }
+  });
+  app.use('/api/crm', stateApi.authorizeCrm);
+  app.get('/api/crm/overview', async (req, res) => res.json(await crmService.overview({ limit: req.query?.limit, query: req.query?.q || '' })));
+  app.get('/api/crm/catalog', async (req, res) => res.json(await crmService.catalogSearch(req.query.q || '')));
+  app.post('/api/crm/conversations', async (req, res) => {
+    try { res.json(await crmService.openOrCreateConversation(req.body || {})); }
+    catch (err) { res.status(err.status || 500).json({ error: err.message }); }
+  });
+  app.get('/api/crm/conversations/:id', async (req, res) => {
+    try { res.json(await crmService.getConversation(req.params.id)); }
+    catch (err) { res.status(err.status || 500).json({ error: err.message }); }
+  });
+  app.patch('/api/crm/conversations/:id', async (req, res) => {
+    try { res.json(await crmService.updateConversation(req.params.id, req.body || {})); }
+    catch (err) { res.status(err.status || 500).json({ error: err.message }); }
+  });
+  app.post('/api/crm/conversations/:id/messages', async (req, res) => {
+    try { res.json(await crmService.sendAgentMessage(req.params.id, req.body || {}, req.crmUser)); }
+    catch (err) { res.status(err.status || 500).json({ error: err.message }); }
+  });
+  app.post('/api/crm/conversations/:id/ai-draft', async (req, res) => {
+    try { res.json(await crmService.generateDraft(req.params.id, req.body?.instruction || '')); }
+    catch (err) { res.status(err.status || 500).json({ error: err.message }); }
+  });
+  app.post('/api/crm/simulate-inbound', async (req, res) => {
+    try { res.json(await crmService.simulateInbound(req.body || {})); }
+    catch (err) { res.status(err.status || 500).json({ error: err.message }); }
+  });
+  app.post('/api/crm/settings', async (req, res) => {
+    if (!req.crmCanConfigure) return res.status(403).json({ error: 'Forbidden' });
+    res.json(await crmService.updateSettings(req.body || {}));
+  });
+  app.post('/api/auth/login', stateApi.login);
+
+  return { app, state, storage, outboundCalls };
+}
+
+async function withServer(app, fn) {
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  try {
+    return await fn(baseUrl);
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+  }
+}
+
+async function loginAs(baseUrl, email) {
+  const res = await fetch(`${baseUrl}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-nexus-client': 'stabilized-v1' },
+    body: JSON.stringify({ email, password: 'CrmLocal2026!' })
+  });
+  assert.equal(res.status, 200);
+  return res.headers.get('set-cookie').split(';')[0];
+}
+
+test('CRM enforces RBAC: allows Super Admin & Gerente, blocks Cajero, masks secrets', async () => {
+  const { app } = buildHarness({
+    env: {
+      WHATSAPP_ACCESS_TOKEN: 'EAAG-very-secret-token-9999',
+      WHATSAPP_VERIFY_TOKEN: 'verify-secret-1234',
+      WHATSAPP_PHONE_NUMBER_ID: '100200300',
+      WHATSAPP_APP_SECRET: 'meta-app-secret-xyz'
+    }
+  });
+
+  await withServer(app, async baseUrl => {
+    const unauth = await fetch(`${baseUrl}/api/crm/overview`);
+    assert.equal(unauth.status, 401);
+
+    const cashierCookie = await loginAs(baseUrl, 'cajera@example.test');
+    const cashierRes = await fetch(`${baseUrl}/api/crm/overview`, { headers: { cookie: cashierCookie } });
+    assert.equal(cashierRes.status, 403);
+
+    const mgrCookie = await loginAs(baseUrl, 'gerente@example.test');
+    const mgrRes = await fetch(`${baseUrl}/api/crm/overview`, { headers: { cookie: mgrCookie } });
+    assert.equal(mgrRes.status, 200);
+    const body = await mgrRes.json();
+    assert.equal(body.settings.hasAccessToken, true);
+    assert.equal(body.settings.metaConfigured, true);
+    assert.ok(!JSON.stringify(body).includes('EAAG-very-secret-token-9999'));
+    assert.ok(!JSON.stringify(body).includes('verify-secret-1234'));
+    assert.ok(!JSON.stringify(body).includes('meta-app-secret-xyz'));
+  });
+});
+
+test('Public catalog summary for AI bot never leaks purchase costs, supplier data, SKUs or IDs', () => {
+  const state = demoSeed();
+  const summary = buildPublicCatalogSummary(state, 'cadena cartier oro 18k');
+  assert.ok(summary.products.length > 0);
+  const json = JSON.stringify(summary);
+  assert.ok(!json.includes('"cost"'));
+  assert.ok(!json.includes('450000'));
+  assert.ok(!json.includes('"sku"'));
+  assert.ok(!json.includes('CAD-18K-001'));
+  assert.ok(!json.includes('"id"'));
+});
+
+test('Sandbox simulator matches existing customer, triggers catalog bot reply, and agent reply pauses bot', async () => {
+  const { app } = buildHarness();
+  await withServer(app, async baseUrl => {
+    const cookie = await loginAs(baseUrl, 'local@example.test');
+    const headers = { 'Content-Type': 'application/json', 'x-nexus-client': 'stabilized-v1', cookie };
+
+    // Camila exists in demoSeed with phone +57 300 555 0199 and active Plan Separe ($850,000)
+    const simRes = await fetch(`${baseUrl}/api/crm/simulate-inbound`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        phone: '3005550199',
+        contactName: 'Camila',
+        text: 'Hola, ¿tienen cadena cartier oro 18k?'
+      })
+    });
+    assert.equal(simRes.status, 200);
+    const simBody = await simRes.json();
+    assert.equal(simBody.conversation.customerMatch?.id, 'CUST-CRM-01');
+    assert.equal(simBody.conversation.customerMatch?.creditBalance, 850000);
+    assert.equal(simBody.conversation.stage, 'cotizando');
+    assert.ok(simBody.botMessage.text.includes('Cadena Cartier Oro 18K Italiano'));
+    assert.ok(!simBody.botMessage.text.includes('450.000'));
+
+    // Agent sends reply -> automatically pauses bot
+    const replyRes = await fetch(`${baseUrl}/api/crm/conversations/${simBody.conversation.id}/messages`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ text: 'Claro Camila, te la aparto enseguida.' })
+    });
+    assert.equal(replyRes.status, 200);
+    const replyBody = await replyRes.json();
+    assert.equal(replyBody.conversation.botEnabled, false);
+
+    // Follow-up inbound message should NOT trigger bot auto-reply while paused
+    const secondSim = await fetch(`${baseUrl}/api/crm/simulate-inbound`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ phone: '3005550199', text: 'Gracias, quedo atenta' })
+    });
+    const secondBody = await secondSim.json();
+    assert.equal(secondBody.botMessage, null);
+  });
+});
+
+test('Meta webhook verifies challenge, enforces HMAC-SHA256 signature, deduplicates and calls DeepSeek + Graph API', async () => {
+  const appSecret = 'meta-webhook-test-secret-001';
+  const { app, outboundCalls } = buildHarness({
+    aiKey: 'sk-test-deepseek-key',
+    env: {
+      WHATSAPP_VERIFY_TOKEN: 'charles-verify-ok',
+      WHATSAPP_ACCESS_TOKEN: 'EAAG-live-test',
+      WHATSAPP_PHONE_NUMBER_ID: '987654321',
+      WHATSAPP_APP_SECRET: appSecret
+    }
+  });
+
+  await withServer(app, async baseUrl => {
+    // GET challenge
+    const badVerify = await fetch(`${baseUrl}/api/crm/whatsapp-webhook?hub.mode=subscribe&hub.verify_token=wrong&hub.challenge=123`);
+    assert.equal(badVerify.status, 403);
+    const okVerify = await fetch(`${baseUrl}/api/crm/whatsapp-webhook?hub.mode=subscribe&hub.verify_token=charles-verify-ok&hub.challenge=CHALLENGE_99`);
+    assert.equal(okVerify.status, 200);
+    assert.equal(await okVerify.text(), 'CHALLENGE_99');
+
+    const payload = JSON.stringify({
+      object: 'whatsapp_business_account',
+      entry: [{
+        changes: [{
+          value: {
+            contacts: [{ wa_id: '573114445566', profile: { name: 'Andrés Mejía' } }],
+            messages: [{ id: 'wamid.in.100', from: '573114445566', type: 'text', text: { body: '¿A cómo está la cadena oro 18k?' } }]
+          }
+        }]
+      }]
+    });
+
+    // Reject missing/bad signature
+    const badSig = await fetch(`${baseUrl}/api/crm/whatsapp-webhook`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-hub-signature-256': 'sha256=deadbeef' },
+      body: payload
+    });
+    assert.equal(badSig.status, 403);
+
+    const sig = 'sha256=' + crypto.createHmac('sha256', appSecret).update(payload).digest('hex');
+    const goodRes = await fetch(`${baseUrl}/api/crm/whatsapp-webhook`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-hub-signature-256': sig },
+      body: payload
+    });
+    assert.equal(goodRes.status, 200);
+    assert.equal((await goodRes.json()).processed, 1);
+    assert.equal(outboundCalls.length, 2); // 1 DeepSeek + 1 Meta Graph API send
+    assert.ok(outboundCalls[0].url.includes('api.deepseek.com'));
+    assert.ok(outboundCalls[1].url.includes('graph.facebook.com/v21.0/987654321/messages'));
+
+    // Meta webhook retry with same wamid must deduplicate and not send another reply
+    const retryRes = await fetch(`${baseUrl}/api/crm/whatsapp-webhook`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-hub-signature-256': sig },
+      body: payload
+    });
+    assert.equal(retryRes.status, 200);
+    assert.equal(outboundCalls.length, 2);
+  });
+});
+
+test('Local file CRM storage persists independently without touching db.json', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexus-crm-storage-'));
+  try {
+    const crmFile = path.join(dir, 'crm.json');
+    const storage = createLocalFileCrmStorage(crmFile);
+    const { app } = buildHarness({ storage });
+    await withServer(app, async baseUrl => {
+      const cookie = await loginAs(baseUrl, 'local@example.test');
+      const res = await fetch(`${baseUrl}/api/crm/simulate-inbound`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-nexus-client': 'stabilized-v1', cookie },
+        body: JSON.stringify({ phone: '573201234567', contactName: 'Sofía Prueba', text: 'Hola quiero anillo esmeralda' })
+      });
+      assert.equal(res.status, 200);
+    });
+    assert.ok(fs.existsSync(crmFile));
+    const saved = JSON.parse(fs.readFileSync(crmFile, 'utf8'));
+    assert.equal(saved.conversations.length, 1);
+    assert.equal(saved.messages.length, 2);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Catalog matching ignores accents and handles Spanish plurals', () => {
+  const state = demoSeed();
+  const chains = buildPublicCatalogSummary(state, 'Hola tienen CADENAS de oro 18K?');
+  assert.ok(chains.products.some(p => p.name.includes('Cadena Cartier')));
+  const rings = buildPublicCatalogSummary(state, 'Busco anillos con esmeraldas');
+  assert.ok(rings.products.some(p => p.name.includes('Anillo Solitario')));
+});
+
+test('DeepSeek network failure gracefully falls back to catalog reply without erroring', async () => {
+  const { app } = buildHarness({
+    aiKey: 'sk-test-failing-key',
+    fetchImpl: async () => { throw new Error('ETIMEDOUT'); }
+  });
+  await withServer(app, async baseUrl => {
+    const cookie = await loginAs(baseUrl, 'local@example.test');
+    const res = await fetch(`${baseUrl}/api/crm/simulate-inbound`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-nexus-client': 'stabilized-v1', cookie },
+      body: JSON.stringify({ phone: '573221110099', contactName: 'Pedro', text: 'Tienen pulseras de plata?' })
+    });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.botMessage.model, 'nexus-crm-catalog-fallback');
+    assert.ok(body.botMessage.text.includes('Pulsera Tejido Chino Plata 925'));
+  });
+});
+
+test('Concurrent inbound messages from the same phone serialize into a single conversation', async () => {
+  const { app } = buildHarness();
+  await withServer(app, async baseUrl => {
+    const cookie = await loginAs(baseUrl, 'local@example.test');
+    const headers = { 'Content-Type': 'application/json', 'x-nexus-client': 'stabilized-v1', cookie };
+    const [r1, r2] = await Promise.all([
+      fetch(`${baseUrl}/api/crm/simulate-inbound`, {
+        method: 'POST', headers,
+        body: JSON.stringify({ phone: '573159998877', contactName: 'Mateo', text: 'Hola buenas' })
+      }),
+      fetch(`${baseUrl}/api/crm/simulate-inbound`, {
+        method: 'POST', headers,
+        body: JSON.stringify({ phone: '3159998877', contactName: 'Mateo', text: 'Quiero cadena 18k' })
+      })
+    ]);
+    assert.equal(r1.status, 200);
+    assert.equal(r2.status, 200);
+    const overview = await (await fetch(`${baseUrl}/api/crm/overview`, { headers: { cookie } })).json();
+    const mateos = overview.conversations.filter(c => c.phone.endsWith('3159998877'));
+    assert.equal(mateos.length, 1);
+    assert.equal(mateos[0].unreadCount, 2);
+  });
+});
+
+test('Mid-flight bot pause via PATCH during DeepSeek call cancels bot reply and preserves quotedItems', async () => {
+  let releaseAi;
+  const aiStarted = new Promise(resolve => { releaseAi = resolve; });
+  let resolveFetch;
+  const fetchPromise = new Promise(resolve => { resolveFetch = resolve; });
+  const { app } = buildHarness({
+    aiKey: 'sk-test-slow-deepseek',
+    fetchImpl: async () => {
+      releaseAi();
+      await fetchPromise;
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ model: 'deepseek-chat', choices: [{ message: { content: 'Respuesta tardía del bot' } }] })
+      };
+    }
+  });
+
+  await withServer(app, async baseUrl => {
+    const cookie = await loginAs(baseUrl, 'local@example.test');
+    const headers = { 'Content-Type': 'application/json', 'x-nexus-client': 'stabilized-v1', cookie };
+
+    const inboundPromise = fetch(`${baseUrl}/api/crm/simulate-inbound`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ phone: '573109876543', contactName: 'Elena', text: 'Hola, busco cadena' })
+    });
+    await aiStarted;
+
+    const overview = await (await fetch(`${baseUrl}/api/crm/overview`, { headers: { cookie } })).json();
+    const conv = overview.conversations.find(c => c.phone === '573109876543');
+    assert.ok(conv);
+
+    const patchRes = await fetch(`${baseUrl}/api/crm/conversations/${conv.id}`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({
+        botEnabled: false,
+        quotedItems: [{ productId: 'PRD-CRM-01', sku: 'CAD-18K-001', name: 'Cadena Cartier', qty: 3, unitPrice: 620000 }]
+      })
+    });
+    assert.equal(patchRes.status, 200);
+
+    resolveFetch();
+    const inboundBody = await (await inboundPromise).json();
+    assert.equal(inboundBody.botMessage, null);
+
+    const detail = await (await fetch(`${baseUrl}/api/crm/conversations/${conv.id}`, { headers: { cookie } })).json();
+    assert.equal(detail.conversation.botEnabled, false);
+    assert.equal(detail.conversation.quotedItems.length, 1);
+    assert.equal(detail.messages.length, 1);
+  });
+});
+
+test('Human handoff auto-pauses bot, tags requiere_asesor, and advisor reply clears tag', async () => {
+  const { app } = buildHarness();
+  await withServer(app, async baseUrl => {
+    const cookie = await loginAs(baseUrl, 'local@example.test');
+    const headers = { 'Content-Type': 'application/json', 'x-nexus-client': 'stabilized-v1', cookie };
+
+    const handoffRes = await fetch(`${baseUrl}/api/crm/simulate-inbound`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ phone: '573007778899', contactName: 'Carlos', text: 'Quiero hablar con un asesor por garantía' })
+    });
+    assert.equal(handoffRes.status, 200);
+    const handoffBody = await handoffRes.json();
+    assert.ok(handoffBody.botMessage.text.includes('asesor'));
+    assert.equal(handoffBody.conversation.botEnabled, false);
+    assert.ok(handoffBody.conversation.tags.includes('requiere_asesor'));
+
+    const followUp = await fetch(`${baseUrl}/api/crm/simulate-inbound`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ phone: '573007778899', text: 'Sigo esperando' })
+    });
+    assert.equal((await followUp.json()).botMessage, null);
+
+    const reply = await fetch(`${baseUrl}/api/crm/conversations/${handoffBody.conversation.id}/messages`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ text: 'Hola Carlos, ya te atiendo personalmente.' })
+    });
+    const replyBody = await reply.json();
+    assert.equal(reply.status, 200);
+    assert.ok(!replyBody.conversation.tags.includes('requiere_asesor'));
+  });
+});
+
+test('POST /api/crm/conversations creates and reuses outbound conversations by customerId or phone', async () => {
+  const { app } = buildHarness();
+  await withServer(app, async baseUrl => {
+    const cookie = await loginAs(baseUrl, 'local@example.test');
+    const headers = { 'Content-Type': 'application/json', 'x-nexus-client': 'stabilized-v1', cookie };
+
+    const createdRes = await fetch(`${baseUrl}/api/crm/conversations`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ customerId: 'CUST-CRM-01' })
+    });
+    assert.equal(createdRes.status, 200);
+    const createdBody = await createdRes.json();
+    assert.equal(createdBody.created, true);
+    assert.equal(createdBody.conversation.customerMatch?.id, 'CUST-CRM-01');
+
+    const reusedRes = await fetch(`${baseUrl}/api/crm/conversations`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ phone: '3005550199' })
+    });
+    assert.equal(reusedRes.status, 200);
+    const reusedBody = await reusedRes.json();
+    assert.equal(reusedBody.created, false);
+    assert.equal(reusedBody.conversation.id, createdBody.conversation.id);
+  });
+});
+
+test('Accountant with customPermissions [*] is denied CRM access in frontend and backend', async () => {
+  const { browserHarness } = require('./helpers');
+  const h = browserHarness();
+  h.app.currentUser = { id: 'ACC-1', role: 'Contador / Auditor', customPermissions: ['*'] };
+  assert.equal(h.app.hasPermission('crm', null), false);
+
+  const state = demoSeed();
+  state.users.push({ id: 'ACC-1', name: 'Contador', email: 'cont@example.test', role: 'Contador / Auditor', status: 'Active', password: 'CrmLocal2026!', customPermissions: ['*'] });
+  const stateApi = createStateApi({
+    read: async () => JSON.parse(JSON.stringify(state)),
+    compareAndSwap: async () => true,
+    secret: 'crm-test-signing-secret-with-more-than-32-chars'
+  });
+  const testApp = express();
+  testApp.use(express.json());
+  testApp.post('/api/auth/login', stateApi.login);
+  testApp.use('/api/crm', stateApi.authorizeCrm);
+  testApp.get('/api/crm/overview', (_req, res) => res.json({ ok: true }));
+
+  await withServer(testApp, async baseUrl => {
+    const cookie = await loginAs(baseUrl, 'cont@example.test');
+    const res = await fetch(`${baseUrl}/api/crm/overview`, { headers: { cookie } });
+    assert.equal(res.status, 403);
+  });
+});
+
+test('Zero-price Pesaje products derive suggestedUnitPrice from store.metalRates', async () => {
+  const state = demoSeed();
+  state.products.push({
+    id: 'PRD-ZERO', sku: 'ZERO-18K', name: 'Cadena sin precio fijo', category: 'oro18k',
+    categoryName: 'Oro 18K Italiano & Ley', measureType: 'Pesaje', weightUnit: 'g', unit: 'g',
+    stock: 10, cost: 400000, price: 0, status: 'active'
+  });
+  const { searchCatalog } = require('../lib/crm-service');
+  const results = searchCatalog(state, 'ZERO-18K');
+  assert.equal(results.length, 1);
+  assert.equal(results[0].suggestedUnitPrice, state.store.metalRates.oro18k);
+});
+
+test('release-notice blocks reload when NexusCrm.hasUnsavedWork() is true', async () => {
+  const vm = require('node:vm');
+  const id = 'a'.repeat(40);
+  const next = 'b'.repeat(40);
+  let unsaved = true;
+  let reloads = 0;
+  const nodes = { 'release-update-notice': { hidden: true }, 'release-update-button': { disabled: false }, 'release-update-help': { textContent: '' } };
+  const ctx = vm.createContext({
+    Date, URL, AbortController, setTimeout, clearTimeout, setInterval: () => 0,
+    document: {
+      readyState: 'complete',
+      visibilityState: 'visible',
+      querySelector: sel => (sel.startsWith('meta') ? { content: id } : null),
+      getElementById: k => nodes[k],
+      addEventListener() {}
+    },
+    window: {
+      app: { currentUser: { id: 'U1' }, cart: [], showToast() {} },
+      NexusCrm: { hasUnsavedWork: () => unsaved },
+      location: { href: 'https://example.test/', replace: () => { reloads++; } },
+      addEventListener() {}
+    },
+    fetch: async () => ({ ok: true, json: async () => ({ release: next }) })
+  });
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'js/release-notice.js'), 'utf8'), ctx);
+  await new Promise(r => setImmediate(r));
+  ctx.window.CharlesRelease.reload();
+  assert.equal(reloads, 0);
+  assert.equal(nodes['release-update-button'].disabled, true);
+  assert.ok(nodes['release-update-help'].textContent.includes('CRM'));
+  unsaved = false;
+  ctx.window.CharlesRelease.reload();
+  assert.equal(reloads, 1);
+});
+
+test('Large catalog (70 rings) summarizes total count and categories instead of dumping 70 items, with zero SKUs', () => {
+  const { generateDeterministicBotReply, DEFAULT_SETTINGS } = require('../lib/crm-service');
+  const state = demoSeed();
+  state.products = [];
+  const cats = [
+    { id: 'oro18k', name: 'Oro 18K Italiano & Ley', price: 620000 },
+    { id: 'nacional', name: 'NACIONAL', price: 510000 },
+    { id: 'plata925', name: 'Plata 925 Fina', price: 42000 }
+  ];
+  for (let i = 1; i <= 70; i++) {
+    const c = cats[i % cats.length];
+    state.products.push({
+      id: `RING-${i}`,
+      sku: `ANI-${String(i).padStart(3, '0')}`,
+      name: i === 42 ? 'Anillo Solitario con Esmeralda Colombiana' : `Anillo Clásico Modelo ${i}`,
+      category: c.id,
+      categoryName: c.name,
+      measureType: 'Pesaje',
+      unit: 'g',
+      weightUnit: 'g',
+      stock: 3.5,
+      cost: 300000,
+      price: c.price,
+      status: 'active'
+    });
+  }
+
+  const summary = buildPublicCatalogSummary(state, 'Hola, tienen anillos?');
+  assert.equal(summary.catalogStats.totalMatchingProducts, 70);
+  assert.equal(summary.catalogStats.isBroadQuery, true);
+  assert.equal(summary.products.length, 5);
+
+  const reply = generateDeterministicBotReply({
+    messageText: 'Hola, tienen anillos?',
+    catalogSummary: summary,
+    settings: DEFAULT_SETTINGS,
+    conversation: { contactName: 'Sofía' }
+  });
+  assert.ok(reply.includes('70'));
+  assert.ok(reply.includes('¿Buscas algún estilo'));
+  assert.ok(!/ANI-|SKU/i.test(reply));
+});
+
+test('Multi-turn context narrows 70 rings when follow-up message only says con esmeralda', () => {
+  const state = demoSeed();
+  state.products = [];
+  for (let i = 1; i <= 70; i++) {
+    state.products.push({
+      id: `RING-${i}`,
+      sku: `ANI-${String(i).padStart(3, '0')}`,
+      name: i === 42 ? 'Anillo Solitario con Esmeralda Colombiana' : `Anillo Clásico Modelo ${i}`,
+      category: 'oro18k',
+      categoryName: 'Oro 18K Italiano & Ley',
+      measureType: 'Pesaje',
+      unit: 'g',
+      weightUnit: 'g',
+      stock: 4,
+      cost: 350000,
+      price: 620000,
+      status: 'active'
+    });
+  }
+  state.products.push({
+    id: 'CAD-ESM-1',
+    sku: 'CAD-999',
+    name: 'Cadena con Esmeralda Colgante',
+    category: 'oro18k',
+    categoryName: 'Oro 18K Italiano & Ley',
+    measureType: 'Pesaje',
+    unit: 'g',
+    weightUnit: 'g',
+    stock: 8,
+    cost: 350000,
+    price: 620000,
+    status: 'active'
+  });
+
+  const narrowed = buildPublicCatalogSummary(state, 'alguno con esmeralda?', ['Hola, tienen anillos?']);
+  assert.equal(narrowed.catalogStats.totalMatchingProducts, 1);
+  assert.equal(narrowed.catalogStats.isBroadQuery, false);
+  assert.equal(narrowed.products.length, 1);
+  assert.ok(narrowed.products[0].name.includes('Anillo Solitario con Esmeralda Colombiana'));
+});
+
+test('Overview caps conversation payload at 150 by default while keeping exact global metrics and supporting server search for older threads', async () => {
+  const initialConversations = [];
+  for (let i = 1; i <= 220; i++) {
+    initialConversations.push({
+      id: `CRM-CAP-${String(i).padStart(3, '0')}`,
+      phone: `57300000${String(i).padStart(4, '0')}`,
+      contactName: i === 1 ? 'Cliente Histórico 001' : `Cliente ${i}`,
+      stage: i % 2 === 0 ? 'cotizando' : 'nuevo',
+      botEnabled: true,
+      unreadCount: i <= 5 ? 1 : 0,
+      lastMessageAt: i * 1000,
+      lastMessagePreview: `Mensaje ${i}`
+    });
+  }
+  const storage = createMemoryCrmStorage({ conversations: initialConversations });
+  const { app } = buildHarness({ storage });
+
+  await withServer(app, async baseUrl => {
+    const cookie = await loginAs(baseUrl, 'local@example.test');
+    const defaultRes = await fetch(`${baseUrl}/api/crm/overview`, { headers: { cookie } });
+    assert.equal(defaultRes.status, 200);
+    const defaultBody = await defaultRes.json();
+    assert.equal(defaultBody.conversations.length, 150);
+    assert.equal(defaultBody.metrics.total, 220);
+    assert.equal(defaultBody.metrics.unreadTotal, 5);
+    assert.equal(defaultBody.hasMore, true);
+    assert.ok(!defaultBody.conversations.some(c => c.contactName === 'Cliente Histórico 001'));
+
+    const searchRes = await fetch(`${baseUrl}/api/crm/overview?q=${encodeURIComponent('Histórico 001')}`, { headers: { cookie } });
+    assert.equal(searchRes.status, 200);
+    const searchBody = await searchRes.json();
+    assert.equal(searchBody.conversations.length, 1);
+    assert.equal(searchBody.conversations[0].contactName, 'Cliente Histórico 001');
+    assert.equal(searchBody.metrics.total, 220);
+  });
+});
+
+test('matchCustomer enriches active Plan Separe and credit breakdown with paid amounts, due status, items and recent orders', () => {
+  const { matchCustomer } = require('../lib/crm-service');
+  const state = demoSeed();
+  const pastDue = new Date(Date.now() - 10 * 86400000).toISOString().slice(0, 10);
+  const nearDue = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
+
+  state.recentTransactions.push(
+    {
+      id: 'TRX-SEP-100',
+      customer: 'Camila Restrepo',
+      customerDoc: '1020304050',
+      date: '01/12/2026',
+      isoDate: '2026-12-01',
+      total: 1850000,
+      separeAbono: 600000,
+      paymentMethod: 'Plan Separe',
+      status: 'Completada',
+      items: [{ id: 'PRD-CRM-02', name: 'Anillo Solitario Oro 18K + Esmeralda', qty: 1 }]
+    },
+    {
+      id: 'TRX-CRED-101',
+      customer: 'Camila Restrepo',
+      customerDoc: '1020304050',
+      date: '15/11/2026',
+      isoDate: '2026-11-15',
+      total: 500000,
+      paymentMethod: 'Crédito',
+      status: 'Completada',
+      items: [{ id: 'PRD-CRM-03', name: 'Pulsera Tejido Chino Plata 925', qty: 2 }]
+    }
+  );
+
+  state.abonosVentas.push({
+    id: 'ABV-01',
+    creditId: 'SEP-CRM-01',
+    customer: 'Camila Restrepo',
+    amount: 400000,
+    date: '2026-12-02'
+  });
+
+  state.customerCredits = [
+    {
+      id: 'SEP-CRM-01',
+      txId: 'TRX-SEP-100',
+      customer: 'Camila Restrepo',
+      operationType: 'Plan Separe',
+      totalGranted: 1850000,
+      currentBalance: 850000,
+      dueDate: nearDue,
+      status: 'Plan Separe',
+      date: '2026-12-01'
+    },
+    {
+      id: 'CC-CRM-02',
+      txId: 'TRX-CRED-101',
+      customer: 'Camila Restrepo',
+      operationType: 'Crédito Directo',
+      totalGranted: 500000,
+      currentBalance: 300000,
+      dueDate: pastDue,
+      status: 'Al Día',
+      date: '2026-11-15'
+    }
+  ];
+
+  const match = matchCustomer(state, '573005550199');
+  assert.ok(match);
+  assert.equal(match.creditBalance, 1150000);
+  assert.equal(match.availableCredit, 5000000 - 1150000);
+  assert.equal(match.separeCount, 1);
+  assert.equal(match.creditCount, 1);
+  assert.equal(match.hasOverdue, true);
+  assert.ok(match.maxDaysOverdue >= 9);
+  assert.equal(match.activeCredits.length, 2);
+
+  // Overdue credit must be prioritized first
+  assert.equal(match.activeCredits[0].id, 'CC-CRM-02');
+  assert.equal(match.activeCredits[0].dueStatus, 'overdue');
+  assert.equal(match.activeCredits[0].itemsSummary, 'Pulsera Tejido Chino Plata 925');
+  assert.equal(match.activeCredits[0].paidAmount, 200000);
+
+  // Plan Separe combines initial separeAbono (600k) + abonoVentas (400k)
+  const separe = match.activeCredits[1];
+  assert.equal(separe.id, 'SEP-CRM-01');
+  assert.equal(separe.operationType, 'Plan Separe');
+  assert.equal(separe.dueStatus, 'near_due');
+  assert.equal(separe.paidAmount, 1000000);
+  assert.equal(separe.amortizedPct, 54);
+  assert.equal(separe.lastAbonoDate, '2026-12-02');
+  assert.equal(separe.lastAbonoAmount, 400000);
+  assert.equal(separe.itemsSummary, 'Anillo Solitario Oro 18K + Esmeralda');
+
+  assert.equal(match.totalPurchasesCount, 2);
+  assert.equal(match.totalPurchasedAmount, 2350000);
+  assert.equal(match.recentOrders.length, 2);
+  assert.equal(match.recentOrders[0].itemsSummary, 'Anillo Solitario Oro 18K + Esmeralda');
+});
+
+test('CRM bot never exposes registered customer personal debts or Plan Separe balances in replies', async () => {
+  let capturedPrompt = '';
+  const { app } = buildHarness({
+    aiKey: 'sk-test-fake',
+    fetchImpl: async (_url, opts) => {
+      const payload = JSON.parse(opts.body);
+      capturedPrompt = payload.messages.map(m => m.content).join('\n');
+      return {
+        ok: true,
+        async json() {
+          return {
+            choices: [{ message: { content: 'Con gusto un asesor te confirmará el estado de tu cuenta por este chat.' } }]
+          };
+        }
+      };
+    }
+  });
+
+  await withServer(app, async baseUrl => {
+    const cookie = await loginAs(baseUrl, 'local@example.test');
+    const simRes = await fetch(`${baseUrl}/api/crm/simulate-inbound`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-nexus-client': 'stabilized-v1', cookie },
+      body: JSON.stringify({
+        phone: '573005550199',
+        contactName: 'Camila Restrepo',
+        text: 'Hola, ¿cuánto debo de mi plan separe?'
+      })
+    });
+    assert.equal(simRes.status, 200);
+    const body = await simRes.json();
+    assert.ok(body.conversation.customerMatch);
+    assert.equal(body.conversation.customerMatch.creditBalance, 850000);
+    assert.ok(!capturedPrompt.includes('850000'));
+    assert.ok(!capturedPrompt.includes('SEP-CRM-01'));
+    assert.ok(body.botMessage);
+    assert.ok(!/850[\.,]?000|SEP-CRM-01/i.test(body.botMessage.text));
+  });
+});
+
+test('Production webhook rejects POST when WHATSAPP_APP_SECRET is missing (VERCEL or sandboxMode=false)', async () => {
+  const { app } = buildHarness({
+    env: { VERCEL: '1', WHATSAPP_ACCESS_TOKEN: 'EAAG-live', WHATSAPP_PHONE_NUMBER_ID: '12345' }
+  });
+  await withServer(app, async baseUrl => {
+    const res = await fetch(`${baseUrl}/api/crm/whatsapp-webhook`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        object: 'whatsapp_business_account',
+        entry: [{ changes: [{ value: { messages: [{ id: 'wamid.unauth.1', from: '573001112233', type: 'text', text: { body: 'Hola' } }] } }] }]
+      })
+    });
+    assert.equal(res.status, 503);
+    const body = await res.json();
+    assert.match(body.error, /App Secret/i);
+  });
+});
+
+test('Meta webhook hands off images and audio to human advisor without calling DeepSeek, and ignores emoji reactions', async () => {
+  const appSecret = 'meta-media-secret-002';
+  let deepSeekCalls = 0;
+  let graphCalls = 0;
+  const { app } = buildHarness({
+    aiKey: 'sk-test-deepseek-media',
+    env: {
+      WHATSAPP_VERIFY_TOKEN: 'v-ok',
+      WHATSAPP_ACCESS_TOKEN: 'EAAG-live-media',
+      WHATSAPP_PHONE_NUMBER_ID: '555666777',
+      WHATSAPP_APP_SECRET: appSecret
+    },
+    fetchImpl: async (url) => {
+      if (url.includes('api.deepseek.com')) {
+        deepSeekCalls += 1;
+        return { ok: true, async json() { return { choices: [{ message: { content: 'AI reply' } }] }; } };
+      }
+      if (url.includes('graph.facebook.com')) {
+        graphCalls += 1;
+        return { ok: true, async json() { return { messages: [{ id: `wamid.out.${graphCalls}` }] }; } };
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    }
+  });
+
+  await withServer(app, async baseUrl => {
+    const cookie = await loginAs(baseUrl, 'local@example.test');
+    const signAndPost = async (messages) => {
+      const payload = JSON.stringify({
+        object: 'whatsapp_business_account',
+        entry: [{
+          changes: [{
+            value: {
+              contacts: [{ wa_id: '573145556677', profile: { name: 'Valeria' } }],
+              messages
+            }
+          }]
+        }]
+      });
+      const sig = 'sha256=' + crypto.createHmac('sha256', appSecret).update(payload).digest('hex');
+      return fetch(`${baseUrl}/api/crm/whatsapp-webhook`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-hub-signature-256': sig },
+        body: payload
+      });
+    };
+
+    // Reaction only -> ignored
+    const reactRes = await signAndPost([{ id: 'wamid.react.1', from: '573145556677', type: 'reaction', reaction: { message_id: 'wamid.0', emoji: '❤️' } }]);
+    assert.equal(reactRes.status, 200);
+    assert.equal((await reactRes.json()).processed, 0);
+
+    // Image transfer receipt without caption -> labels clearly, pauses bot, tags requiere_asesor, skips DeepSeek, notifies via Graph
+    const imgRes = await signAndPost([{ id: 'wamid.img.1', from: '573145556677', type: 'image', image: { id: 'media-123' } }]);
+    assert.equal(imgRes.status, 200);
+    assert.equal((await imgRes.json()).processed, 1);
+    assert.equal(deepSeekCalls, 0);
+    assert.equal(graphCalls, 1);
+
+    const overview = await (await fetch(`${baseUrl}/api/crm/overview`, { headers: { cookie } })).json();
+    const conv = overview.conversations.find(c => c.phone === '573145556677');
+    assert.ok(conv);
+    assert.equal(conv.botEnabled, false);
+    assert.ok(conv.tags.includes('requiere_asesor'));
+
+    const detail = await (await fetch(`${baseUrl}/api/crm/conversations/${conv.id}`, { headers: { cookie } })).json();
+    assert.equal(detail.messages[0].text, '📷 [Imagen / comprobante recibido]');
+    assert.equal(detail.messages[1].model, 'nexus-crm-media-handoff');
+    assert.match(detail.messages[1].text, /asesor/i);
+  });
+});
+
+test('CRM catalogSearch excludes archived SKU records and exposes active owner cleanly', async () => {
+  const { app, state } = buildHarness();
+  state.products.unshift(
+    {
+      id: 'PRD-CRM-ARCH',
+      sku: '1187-ARCH-1',
+      originalSku: '1187',
+      name: 'PULSERA FANTASMA ARCHIVADA',
+      category: 'oro18k',
+      categoryName: 'ORO 18K',
+      measureType: 'Pesaje',
+      weightUnit: 'g',
+      stock: 0,
+      cost: 200000,
+      price: 500000,
+      status: 'inactive',
+      archived: true
+    },
+    {
+      id: 'PRD-CRM-ACT',
+      sku: '1187',
+      name: 'ANILLO ESMERALDA VIGENTE',
+      category: 'oro18k',
+      categoryName: 'ORO 18K',
+      measureType: 'Unidades',
+      weightUnit: 'u.',
+      pieceWeight: 2,
+      stock: 3,
+      cost: 250000,
+      price: 450000,
+      status: 'active'
+    }
+  );
+
+  await withServer(app, async baseUrl => {
+    const cookie = await loginAs(baseUrl, 'local@example.test');
+    const res = await fetch(`${baseUrl}/api/crm/catalog?q=1187`, { headers: { cookie } });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.products.length, 1);
+    assert.equal(body.products[0].id, 'PRD-CRM-ACT');
+    assert.equal(body.products[0].name, 'ANILLO ESMERALDA VIGENTE');
+  });
+});

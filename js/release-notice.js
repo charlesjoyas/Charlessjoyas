@@ -10,6 +10,7 @@
     if(current?.cart?.length)return 'Termina o cancela la venta en curso antes de actualizar.';
     if(current?._mutationActive||current?._isSaving)return 'Espera a que termine el guardado antes de actualizar.';
     if(current?._requiresRefresh)return 'Revisa primero el estado de la operación pendiente antes de actualizar.';
+    if(window.NexusCrm?.hasUnsavedWork?.())return 'Envía o borra el mensaje en redacción en CRM antes de actualizar.';
     if(document.querySelector('.modal-backdrop.open, .modal.open'))return 'Guarda tus cambios y cierra la ventana abierta antes de actualizar.';
     return '';
   };

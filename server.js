@@ -5,6 +5,8 @@ const {createRevisionReader}=require('./lib/revision-reader');
 const {compactMongoPipeline,auditMongoPipeline}=require('./lib/compact-state');
 const {stateUpdate}=require('./lib/state-update');
 const localRecovery=require('./lib/local-recovery');
+const {createCrmService}=require('./lib/crm-service');
+const {createLocalFileCrmStorage,createMongoCrmStorage}=require('./lib/crm-storage');
 const fs = require('fs');
 const path = require('path');
 const dns = require('dns');
@@ -49,7 +51,7 @@ const publishedRelease=publishedHtml.match(/<meta name="nexus-release" content="
 app.get('/api/version',(req,res)=>{
   res.setHeader('Cache-Control','no-store');res.json({release:publishedRelease});
 });
-app.use(express.json({ limit: '10mb' }));
+app.use(express.json({ limit: '10mb', verify: (req, _res, buf) => { req.rawBody = buf; } }));
 // Security Middleware: Strict restriction on internal database, config, backups, reports and server files
 app.use((req, res, next) => {
   let decodedPath = req.path;
@@ -265,6 +267,7 @@ async function compareAndSwapStore(expected, data, previous, options={}) {
 }
 const chainLotsEnabled = process.env.NEXUS_ENABLE_CHAIN_LOTS !== '0';
 const scrapGoldEnabled = process.env.NEXUS_ENABLE_SCRAP_GOLD !== '0' && (!!process.env.VERCEL || (process.env.NEXUS_LOCAL_ONLY === '1' && process.env.NEXUS_ENABLE_SCRAP_GOLD === '1'));
+const crmEnabled = process.env.NEXUS_ENABLE_CRM !== '0';
 const {createPushService}=require('./lib/web-push');
 const {waitUntil}=require('@vercel/functions');
 let pushIndexes;
@@ -275,6 +278,18 @@ async function pushCollection(name) {
   await pushIndexes;
   return db.collection(name);
 }
+async function crmCollection(name) {
+  if(!MONGO_URI||!await ensureDbConnected())throw new Error('CRM storage unavailable');
+  return mongoose.connection.db.collection(name);
+}
+const crmStorage = MONGO_URI
+  ? createMongoCrmStorage(crmCollection)
+  : createLocalFileCrmStorage(process.env.NEXUS_CRM_FILE || `${DB_FILE}.crm.json`);
+const crmService = createCrmService({
+  storage: crmStorage,
+  readStore: async () => (await readCompactStore()) || {},
+  getAiKey: async (state) => (process.env.DEEPSEEK_API_KEY || state?.store?.deepseekApiKey || '').trim()
+});
 const pushService=createPushService({collection:pushCollection,readState:readAuthStore,secret:AUTH_SECRET,secure:!!process.env.VERCEL,
   enabled:!!MONGO_URI&&process.env.NEXUS_ENABLE_WEB_PUSH==='1',publicKey:process.env.WEB_PUSH_PUBLIC_KEY,privateKey:process.env.WEB_PUSH_PRIVATE_KEY,subject:process.env.WEB_PUSH_SUBJECT,
   background:job=>{if(process.env.VERCEL)waitUntil(job);}
@@ -286,7 +301,55 @@ app.get('/api/push/config',pushService.config);
 app.post('/api/push/subscription',pushService.subscribe);
 app.delete('/api/push/subscription',pushService.unsubscribe);
 app.post('/api/push/test',pushService.test);
-app.get('/api/health', (req, res) => res.json({ status: 'ok', mongoConnected, storageMode: MONGO_URI ? 'MongoDB' : 'Local JSON', features: { chainLots: chainLotsEnabled, scrapGold: scrapGoldEnabled }, timestamp: new Date() }));
+app.get('/api/health', (req, res) => res.json({ status: 'ok', mongoConnected, storageMode: MONGO_URI ? 'MongoDB' : 'Local JSON', features: { chainLots: chainLotsEnabled, scrapGold: scrapGoldEnabled, crm: crmEnabled }, timestamp: new Date() }));
+
+// Meta WhatsApp Cloud API Public Webhook (uses verifyToken / HMAC signature, never session cookie)
+app.get('/api/crm/whatsapp-webhook', async (req, res) => {
+  if (!crmEnabled) return res.status(403).json({ error: 'Módulo CRM deshabilitado.' });
+  try {
+    const challenge = await crmService.verifyWebhook(req.query);
+    res.status(200).type('text/plain').send(challenge);
+  } catch (err) {
+    res.status(err.status || 403).json({ error: err.message });
+  }
+});
+app.post('/api/crm/whatsapp-webhook', async (req, res) => {
+  if (!crmEnabled) return res.status(403).json({ error: 'Módulo CRM deshabilitado.' });
+  try {
+    const result = await crmService.handleMetaWebhook({
+      body: req.body,
+      rawBody: req.rawBody,
+      signature: req.headers['x-hub-signature-256']
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
+// Authenticated CRM endpoints
+const crmWrap = fn => async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (!crmEnabled) return res.status(403).json({ error: 'Módulo CRM deshabilitado en este entorno.' });
+  try {
+    await fn(req, res);
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message || 'Error en módulo CRM', code: err.code });
+  }
+};
+app.use('/api/crm', stateApi.authorizeCrm);
+app.get('/api/crm/overview', crmWrap(async (req, res) => res.json(await crmService.overview({ limit: req.query?.limit, query: req.query?.q || '' }))));
+app.get('/api/crm/catalog', crmWrap(async (req, res) => res.json(await crmService.catalogSearch(req.query.q || ''))));
+app.post('/api/crm/conversations', crmWrap(async (req, res) => res.json(await crmService.openOrCreateConversation(req.body || {}))));
+app.get('/api/crm/conversations/:id', crmWrap(async (req, res) => res.json(await crmService.getConversation(req.params.id))));
+app.patch('/api/crm/conversations/:id', crmWrap(async (req, res) => res.json(await crmService.updateConversation(req.params.id, req.body || {}))));
+app.post('/api/crm/conversations/:id/messages', crmWrap(async (req, res) => res.json(await crmService.sendAgentMessage(req.params.id, req.body || {}, req.crmUser))));
+app.post('/api/crm/conversations/:id/ai-draft', crmWrap(async (req, res) => res.json(await crmService.generateDraft(req.params.id, req.body?.instruction || ''))));
+app.post('/api/crm/simulate-inbound', crmWrap(async (req, res) => res.json(await crmService.simulateInbound(req.body || {}))));
+app.post('/api/crm/settings', crmWrap(async (req, res) => {
+  if (!req.crmCanConfigure) return res.status(403).json({ error: 'Sin permiso para configurar WhatsApp / Bot CRM.' });
+  res.json(await crmService.updateSettings(req.body || {}));
+}));
 app.post('/api/auth/login', stateApi.login);
 app.get('/api/auth/session', stateApi.session);
 app.post('/api/auth/logout', stateApi.logout);

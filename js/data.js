@@ -70,7 +70,7 @@ const INITIAL_DATA = {
       name: "Gerente de Tienda Regional", 
       permissions: "Acceso total a finanzas y reportes", 
       usersCount: 0,
-      allowedModules: ["dashboard", "pos", "clientes", "proveedores", "gastos", "formas_pago", "ventas", "comprar", "creditos_clientes", "creditos_proveedores", "productos", "servicios", "categorias", "activos", "reports", "informes"]
+      allowedModules: ["dashboard", "pos", "crm", "clientes", "proveedores", "gastos", "formas_pago", "ventas", "comprar", "creditos_clientes", "creditos_proveedores", "productos", "servicios", "categorias", "activos", "reports", "informes"]
     },
     { 
       id: "PRF-02", 
@@ -78,7 +78,7 @@ const INITIAL_DATA = {
       permissions: "Gestión de POS, Ventas, Inventario y Modificación de Precios", 
       usersCount: 0,
       badgeColor: "#6366F1",
-      allowedModules: ["dashboard", "pos", "clientes", "proveedores", "gastos", "formas_pago", "ventas", "comprar", "creditos_clientes", "creditos_proveedores", "productos", "servicios", "categorias", "activos", "reports", "informes"]
+      allowedModules: ["dashboard", "pos", "crm", "clientes", "proveedores", "gastos", "formas_pago", "ventas", "comprar", "creditos_clientes", "creditos_proveedores", "productos", "servicios", "categorias", "activos", "reports", "informes"]
     },
     { 
       id: "PRF-03", 

@@ -42,6 +42,7 @@ class NexusApp {
     this.MODULES_LIST = [
       { id: 'dashboard', label: '📊 Dashboard / Inicio' },
       { id: 'pos', label: '🛒 Punto de Venta (POS)' },
+      { id: 'crm', label: '💬 CRM & WhatsApp IA' },
       { id: 'ventas', label: '📈 Historial de Ventas' },
       { id: 'clientes', label: '👥 Clientes & Directorio' },
       { id: 'creditos_clientes', label: '💰 Créditos Clientes' },
@@ -1725,6 +1726,8 @@ class NexusApp {
     document.querySelectorAll('.modal-backdrop.open, .modal.open').forEach(el => el.classList.remove('open', 'active'));
     if (typeof this.closeAiCopilotDrawer === 'function') this.closeAiCopilotDrawer();
     if (typeof this.clearAiChat === 'function') this.clearAiChat();
+    if (typeof window !== 'undefined' && window.NexusCrm?.reset) window.NexusCrm.reset();
+    delete this._activeCrmQuoteConvId;
     const loginOverlay = document.getElementById('login-screen');
     if (loginOverlay) {
       loginOverlay.classList.add('active');
@@ -1764,7 +1767,7 @@ class NexusApp {
       } else if (roleName.includes('cajer')) {
         perms = ["pos", "clientes", "cuadre_caja", "ventas"];
       } else if (roleName.includes('admin') || roleName.includes('gerente') || roleName.includes('supervisor')) {
-        perms = ["dashboard", "pos", "clientes", "proveedores", "gastos", "formas_pago", "ventas", "comprar", "creditos_clientes", "creditos_proveedores", "productos", "servicios", "categorias", "activos", "reports", "informes"];
+        perms = ["dashboard", "pos", "crm", "clientes", "proveedores", "gastos", "formas_pago", "ventas", "comprar", "creditos_clientes", "creditos_proveedores", "productos", "servicios", "categorias", "activos", "reports", "informes"];
       } else if (roleName.includes('contad') || roleName.includes('auditor')) {
         perms = ["dashboard", "gastos", "formas_pago", "ventas", "creditos_clientes", "creditos_proveedores", "reports", "informes", "cuadre_caja"];
       } else if (roleName.includes('inventario')) {
@@ -1779,7 +1782,19 @@ class NexusApp {
     if (['usuarios', 'perfiles', 'users', 'profiles'].includes(subViewId) || ['usuarios', 'perfiles'].includes(parentViewId)) {
       return false;
     }
+    if ((parentViewId === 'crm' || subViewId === 'crm') && /contad|auditor/i.test(userRole)) {
+      return false;
+    }
     if (perms.includes('*')) return true;
+    if (parentViewId === 'crm' && !subViewId) {
+      if (perms.includes('crm')) return true;
+      const roleName = userRole.toLowerCase();
+      const profile = (this.data.perfiles || []).find(p => p.name?.toLowerCase() === roleName);
+      if (!Array.isArray(this.currentUser.customPermissions) && !/contad|auditor|cajer/i.test(roleName) && !profile?.crmConfigured && (profile?.id === 'PRF-62' || profile?.id === 'PRF-02' || /gerente|supervisor/i.test(roleName))) {
+        return true;
+      }
+      return false;
+    }
 
     // Direct match on subViewId if provided
     if (subViewId) {
@@ -2110,6 +2125,9 @@ class NexusApp {
     if (!canAi && typeof this.closeAiCopilotDrawer === 'function') {
       this.closeAiCopilotDrawer();
     }
+    if (typeof window !== 'undefined' && window.NexusCrm?.syncSession) {
+      window.NexusCrm.syncSession(this);
+    }
   }
 
   /* --------------------------------------------------------------------------
@@ -2217,6 +2235,9 @@ class NexusApp {
 
     this.currentParentView = parentViewId;
     this.currentSubView = null;
+    if (parentViewId !== 'crm' && typeof window !== 'undefined' && window.NexusCrm?.onHide) {
+      window.NexusCrm.onHide();
+    }
     document.querySelectorAll('.nav-item').forEach(navItem => {
       const itemOnClick = navItem.getAttribute('onclick') || '';
       const isMatch = itemOnClick.includes(`switchView('${parentViewId}')`);
@@ -2226,6 +2247,10 @@ class NexusApp {
     
     const target = document.getElementById(`view-${parentViewId}`);
     if (target) target.classList.add('active');
+
+    if (parentViewId === 'crm' && typeof window !== 'undefined' && window.NexusCrm?.onShow) {
+      window.NexusCrm.onShow(this);
+    }
 
     if (parentViewId === 'pos') {
       this.posRenderLimit = 60;
@@ -2280,6 +2305,9 @@ class NexusApp {
 
     this.currentParentView = parentViewId;
     this.currentSubView = subViewId;
+    if (typeof window !== 'undefined' && window.NexusCrm?.onHide) {
+      window.NexusCrm.onHide();
+    }
 
     document.querySelectorAll('.view-container').forEach(el => el.classList.remove('active'));
     
@@ -2660,6 +2688,9 @@ class NexusApp {
         custForm.reset();
         this.closeModal('customer-modal');
         this.showToast(`Cliente "${name}" registrado con éxito`, 'success');
+        if (typeof window !== 'undefined' && window.NexusCrm?.onCustomerSaved && this.data.customers.some(c => c.id === newCust.id)) {
+          window.NexusCrm.onCustomerSaved(newCust);
+        }
       });
     }
 
@@ -3026,6 +3057,7 @@ class NexusApp {
           prf.name = newName;
           prf.permissions = desc || `Acceso a ${allowedModules.length} módulo(s)`;
           prf.allowedModules = isEditingSuperPrf ? ['*'] : allowedModules;
+          if (!isEditingSuperPrf) prf.crmConfigured = true;
 
           // Sync users assigned to this role via checkboxes
           const assignedUserCbs = document.querySelectorAll('.edit-prf-user-checkbox');
@@ -5978,6 +6010,7 @@ class NexusApp {
     }
     await this.executeFinancialOperation(type==='supplier'?'supplierPayment':'customerPayment',{creditId,purchaseId,amount:value,method,targetAccount,reason:type==='supplier'?'Pago registrado al proveedor':'Abono registrado al cliente'});
     this.closeModal('abono-modal');this.showToast('Abono registrado y distribuido en sus facturas.', 'success');
+    if (type === 'customer') window.NexusCrm?.onCustomerAbonoRecorded?.();
   }
 
   payCustomerCredit(creditId) {
@@ -6373,13 +6406,17 @@ class NexusApp {
     }
     const canEditCust = this.canPerformAction('edit', 'customer');
     const canDeleteCust = this.canPerformAction('delete', 'customer');
+    const canCrm = this.hasPermission('crm', null);
 
     tbody.innerHTML = this.data.customers.map(c => {
+      const crmBtn = (canCrm && c.phone && String(c.phone).replace(/\D/g, '').length >= 7)
+        ? `<button type="button" class="btn btn-secondary text-xs" style="padding:3px 8px;" onclick="app.openCustomerInCrm('${this.escapeHtml(c.id)}')" title="Abrir chat en CRM">💬 CRM</button>`
+        : '';
       const abonoBtn = c.creditBalance > 0 ? `<button class="btn btn-primary text-xs" style="padding:3px 10px;" onclick="app.openAbonoModalByEntity('customer', '${this.escapeHtml(c.id)}')">💳 Abonar</button>` : '';
       const editBtn = canEditCust ? `<button class="btn-action-edit" onclick="app.openEditCustomerModal('${this.escapeHtml(c.id)}')">Editar</button>` : '';
       const deleteBtn = canDeleteCust ? `<button class="btn-action-delete" onclick="app.deleteCustomer('${this.escapeHtml(c.id)}')">Eliminar</button>` : '';
 
-      const actions = `${abonoBtn}${editBtn}${deleteBtn}`;
+      const actions = `${crmBtn}${abonoBtn}${editBtn}${deleteBtn}`;
       const actionHtml = actions ? `<div class="action-btn-group">${actions}</div>` : `<span class="badge badge-inactive" style="font-size:0.72rem;">Solo Lectura</span>`;
 
       const paymentBadges = (c.allowedPaymentMethods || ['Efectivo', 'Transferencia', 'Crédito', 'Plan Separe']).map(m => {
@@ -27597,6 +27634,11 @@ class NexusApp {
       return `<option value="${this.escapeHtml(c.name)}">${this.escapeHtml(c.name)}${docStr}${phoneStr} - Crédito Pend: ${this.formatCurrency(c.creditBalance)}</option>`;
     }).join('');
     select.innerHTML = defaultOpt + custOptions;
+    if (this.pendingPosCustomerName) {
+      const match = this.data.customers.find(c => c.name === this.pendingPosCustomerName);
+      if (match) select.value = match.name;
+      this.pendingPosCustomerName = null;
+    }
   }
 
   getDestinationBankAccounts() {
@@ -28625,6 +28667,18 @@ class NexusApp {
     });
 
     await this.savePersistence();
+    const completedCrmConvId = this._activeCrmQuoteConvId || null;
+    this._activeCrmQuoteConvId = null;
+    if (typeof window !== 'undefined' && window.NexusCrm?.onPosSaleCompleted) {
+      window.NexusCrm.onPosSaleCompleted({
+        convId: completedCrmConvId,
+        customerName: selectedCustomer,
+        customerPhone: cust?.phone || '',
+        payMethod: this.selectedPayMethod,
+        txId: newTxId,
+        total: grandTotal
+      });
+    }
 
     this.cart = [];
     this.renderCart();
@@ -29396,6 +29450,17 @@ class NexusApp {
   }
 
   openNotifications() { window.CharlesPush?.open(); }
+
+  openCustomerInCrm(customerId) {
+    if (!this.hasPermission('crm', null)) {
+      this.showToast(`Acceso Restringido: Tu rol de ${this.currentUser?.role || 'Usuario'} no tiene acceso al CRM.`, 'warning');
+      return;
+    }
+    this.switchView('crm');
+    if (typeof window !== 'undefined' && window.NexusCrm?.openForCustomer) {
+      window.NexusCrm.openForCustomer(customerId);
+    }
+  }
 }
 
 const app = new NexusApp();
