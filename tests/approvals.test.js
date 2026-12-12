@@ -15,8 +15,8 @@ function buildFixture() {
   ];
   seed.products = [product({ id: 'P-100', sku: '100', originalSku: '100', name: 'Cadena Oro 45cm', stock: 10, price: 500000, cost: 300000 })];
   seed.suppliers = [{ id: 'SUP-1', name: 'Proveedor Oro SA', phone: '3001112233', totalOwed: 1000000, totalPaid: 0 }];
-  seed.expenses = [{ id: 'EXP-1', description: 'Domicilio', category: 'Operativo', amount: 25000, method: 'Efectivo', targetAccount: 'efectivo_caja', isBank: false, status: 'Activo', date: '2026-12-12T10:00:00.000Z' }];
-  seed.cashShiftLog = { status: 'Abierto', shiftId: 'SHF-1', openedAt: '2026-12-12T08:00:00.000Z', openingCash: 1000000 };
+  seed.expenses = [{ id: 'EXP-1', description: 'Domicilio', category: 'Operativo', amount: 25000, method: 'Efectivo', targetAccount: 'efectivo_caja', isBank: false, status: 'Activo', date: '2026-12-12T10:00:00.000Z', timestamp: Date.parse('2026-12-12T10:00:00.000Z') }];
+  seed.cashShiftLog = { status: 'Abierto', shiftId: 'SHF-1', openedAt: '2026-12-12T08:00:00.000Z', openedDate: '2026-12-12', openedTimestamp: Date.parse('2026-12-12T08:00:00.000Z'), openingCash: 1000000 };
   seed.recentTransactions = [{
     id: 'V-100',
     invoiceNumber: 'FAC-100',
@@ -295,6 +295,8 @@ test('Duplicate pending request is blocked (409), shift closing passes (200), co
   const L = require('../js/ledger');
   const totals = L.shiftTotals(closeData, closeData.cashShiftLog);
   closeData.recentTransactions[0].closedShiftId = 'SHF-1';
+  closeData.expenses[0].closedShiftId = 'SHF-1';
+  closeData.expenses[0].shiftId = 'SHF-1';
   closeData.cashShiftLog = {
     ...closeData.cashShiftLog,
     status: 'Cerrado',
