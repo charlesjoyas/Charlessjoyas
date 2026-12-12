@@ -359,6 +359,8 @@ app.get('/api/audit',stateApi.audit);
 app.get('/api/branding/logo',stateApi.logo);
 app.post('/api/data', stateApi.post);
 app.post('/api/operations', stateApi.operation);
+app.post('/api/approvals/:id/approve', stateApi.approveApproval);
+app.post('/api/approvals/:id/reject', stateApi.rejectApproval);
 app.use('/api/ai', stateApi.authorizeAi);
 
 // ============================================================================

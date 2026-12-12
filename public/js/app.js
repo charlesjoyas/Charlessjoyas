@@ -284,6 +284,7 @@ class NexusApp {
   }
 
   async executeFinancialOperation(type,args,existingId=null) {
+    this._lastSavePendingApproval = false;
     const operationId=existingId || crypto.randomUUID();
     const pending=this.getPendingFinancialCommand();
     if(pending&&pending.operationId!==operationId)throw new Error('Revisa la operación pendiente antes de iniciar otra operación financiera.');
@@ -302,6 +303,10 @@ class NexusApp {
       try{this.writeBrowserStorage('nexus_pos_data',JSON.stringify(this.data));}catch(_){}
       try{this.sanitizeLoadedData();this.syncAllModules();this.renderCart();this.updateSafetyNotice();}
       catch(_){this.showToast('La operación quedó guardada. Actualiza la pantalla para ver el resultado.','warning');}
+      this._lastSavePendingApproval = Boolean(result.pendingApproval);
+      if(result.pendingApproval){
+        this.showToast(`⏳ Solicitud enviada a Super Administradores para aprobación (${result.approvalRequest?.id || 'Pendiente'}).`,'warning');
+      }
       return result;
     }catch(error){
       if(error.status&&error.status<500&&error.status!==409){this.setPendingFinancialCommand(null);throw error;}
@@ -1153,6 +1158,7 @@ class NexusApp {
     this.populateTransferAccountSelect();
     this.syncCheckoutCustomerPaymentMethods();
     this.renderCashStatusIndicator();
+    this.updateApprovalsBadge();
     if (this.currentSubView === 'inf_tendencia') this.consultarTendencia();
     if (this.currentSubView === 'inf_radar_stock') this.renderRadarStock();
     if (this.currentSubView === 'rep_compras') this.renderRepCompras();
@@ -1251,6 +1257,7 @@ class NexusApp {
   }
 
   async savePersistence() {
+    this._lastSavePendingApproval = false;
     if (this._requiresRefresh) throw new Error('Actualiza los datos antes de registrar otra operación.');
     if (!this.currentUser) throw new Error('Inicia sesión antes de guardar.');
     if (this._isSaving) throw new Error('Hay otro guardado en curso. Espera a que termine.');
@@ -1272,6 +1279,11 @@ class NexusApp {
       this._hasUnsavedLocalChanges = false;
       if (result.users) this.currentUser = result.users.find(u => u.id === this.currentUser.id) || null;
       try { this.writeBrowserStorage('nexus_pos_data', JSON.stringify(this.data)); } catch (_) {}
+      this._lastSavePendingApproval = Boolean(result.pendingApproval);
+      if (result.pendingApproval) {
+        try { this.sanitizeLoadedData(); this.syncAllModules(); this.renderCart(); } catch (_) {}
+        this.showToast(`⏳ Solicitud enviada a Super Administradores para aprobación (${result.approvalRequest?.id || 'Pendiente'}).`, 'warning');
+      }
       return true;
     } catch (error) {
       if([400,403,413,422].includes(error.status)){this._hasUnsavedLocalChanges=false;throw error;}
@@ -2964,7 +2976,7 @@ class NexusApp {
           await this.savePersistence();
           this.syncAllModules();
           this.closeModal('edit-supplier-modal');
-          this.showToast(`Proveedor "${supp.name}" actualizado exitosamente`, 'success');
+          this.showMutationToast(`Proveedor "${supp.name}" actualizado exitosamente`, 'success');
         }
       });
     }
@@ -3282,7 +3294,7 @@ class NexusApp {
         const reason=prompt('Motivo y soporte de la corrección del gasto:');if(!reason?.trim())return;
         const method=document.getElementById('edit-exp-method')?.value||'Efectivo';
         await this.executeFinancialOperation('editExpense',{expenseId:document.getElementById('edit-exp-id').value,description:document.getElementById('edit-exp-desc').value,category:document.getElementById('edit-exp-cat').value,amount:this.parseCleanNumber(document.getElementById('edit-exp-amount').value),method,targetAccount:document.getElementById('edit-exp-account-select')?.value||'Caja Mostrador (Efectivo)',reason});
-        this.closeModal('edit-expense-modal');this.syncAllModules();this.showToast('Gasto corregido con historial conservado.','success');
+        this.closeModal('edit-expense-modal');this.syncAllModules();this.showMutationToast('Gasto corregido con historial conservado.','success');
       });
     }
 
@@ -3787,18 +3799,20 @@ class NexusApp {
           this.syncAllModules();
 
           // Cart synchronization: if product is in cart and stock is 0 or inactive, update cart (in grams for weighted Unidades)
-          const cartItem = this.cart.find(c => String(c.product?.id) === String(p.id));
-          if (cartItem) {
-            const unitWeight = (p.measureType === 'Unidades' && !p.isExtra) ? (parseFloat(p.pieceWeight) || 0) : 0;
-            const maxCartQty = unitWeight > 0 ? Math.round(p.stock * unitWeight * 100) / 100 : p.stock;
-            if (p.stock <= 0 || p.status === 'inactive') {
-              this.cart = this.cart.filter(c => String(c.product?.id) !== String(p.id));
-              this.renderCart();
-              this.showToast(`"${p.name}" se retiró del carrito porque quedó sin stock o inactivo`, 'warning');
-            } else if (cartItem.qty > maxCartQty) {
-              cartItem.qty = maxCartQty;
-              this.renderCart();
-              this.showToast(`Cantidad de "${p.name}" en carrito ajustada al stock actual (${maxCartQty}${unitWeight > 0 ? 'g' : ''})`, 'warning');
+          if (!this._lastSavePendingApproval) {
+            const cartItem = this.cart.find(c => String(c.product?.id) === String(p.id));
+            if (cartItem) {
+              const unitWeight = (p.measureType === 'Unidades' && !p.isExtra) ? (parseFloat(p.pieceWeight) || 0) : 0;
+              const maxCartQty = unitWeight > 0 ? Math.round(p.stock * unitWeight * 100) / 100 : p.stock;
+              if (p.stock <= 0 || p.status === 'inactive') {
+                this.cart = this.cart.filter(c => String(c.product?.id) !== String(p.id));
+                this.renderCart();
+                this.showToast(`"${p.name}" se retiró del carrito porque quedó sin stock o inactivo`, 'warning');
+              } else if (cartItem.qty > maxCartQty) {
+                cartItem.qty = maxCartQty;
+                this.renderCart();
+                this.showToast(`Cantidad de "${p.name}" en carrito ajustada al stock actual (${maxCartQty}${unitWeight > 0 ? 'g' : ''})`, 'warning');
+              }
             }
           }
 
@@ -3806,7 +3820,7 @@ class NexusApp {
 
           const unitLabel = p.measureType === 'Pesaje' ? (p.weightUnit || 'g') : 'u.';
           const statusText = p.status === 'out_of_stock' ? 'Agotado (Sin Stock)' : (p.status === 'low_stock' ? 'Stock Bajo' : (p.status === 'inactive' ? 'Inactivo' : 'En Stock'));
-          this.showToast(`Stock de "${p.name}" sincronizado: ${p.stock} ${unitLabel} (${statusText})`, 'success');
+          this.showMutationToast(`Stock de "${p.name}" sincronizado: ${p.stock} ${unitLabel} (${statusText})`, 'success');
         }
       });
     }
@@ -4718,7 +4732,7 @@ class NexusApp {
     if(!reason?.trim())return;
     await this.executeFinancialOperation('reclassifyProduct',{productId:p.id,productSku:p.sku,fromCategory:p.category,categoryId:category.id,pieceWeight:extra?0:pieceWeight,reason:reason.trim()});
     this.closeModal('edit-product-modal');
-    this.showToast('Categoría corregida con el mismo código. Se conservaron el valor de compra, los pagos y la deuda.','success');
+    this.showMutationToast('Categoría corregida con el mismo código. Se conservaron el valor de compra, los pagos y la deuda.','success');
   }
 
   onProductCategoryChange(prefix = 'new') {
@@ -5679,7 +5693,7 @@ class NexusApp {
     // Historical credits are retained; only the directory entry is removed.
     await this.savePersistence();
     this.syncAllModules();
-    this.showToast(`Proveedor ${supp ? supp.name : id} eliminado`, 'warning');
+    this.showMutationToast(`Proveedor ${supp ? supp.name : id} eliminado`, 'warning');
   }
 
   async deleteProfile(id) {
@@ -5722,7 +5736,7 @@ class NexusApp {
     if(!this.canPerformAction('delete','expense'))return this.showToast('Sin permiso para anular gastos.','danger');
     if(!confirm('¿Anular este gasto y registrar su reintegro en el turno actual?'))return;
     const reason=prompt('Motivo y soporte del reintegro:');if(!reason?.trim())return;
-    await this.executeFinancialOperation('voidExpense',{expenseId:id,reason});this.syncAllModules();this.showToast('Gasto anulado con historial conservado.','success');
+    await this.executeFinancialOperation('voidExpense',{expenseId:id,reason});this.syncAllModules();this.showMutationToast('Gasto anulado con historial conservado.','success');
   }
 
   async deleteService(id) {
@@ -5780,14 +5794,14 @@ class NexusApp {
     const untouched=po?.inventoryAfter&&p&&Math.abs(Number(p.stock)-Number(po.inventoryAfter.stock))<.000001&&Math.abs(Number(p.cost)-Number(po.inventoryAfter.cost))<.0001;
     let inventoryPolicy;
     if(!untouched){if(!confirm('Esta compra no se puede deshacer como una entrada intacta. Se conservará el costo actual del inventario y se registrará la diferencia de valor en el resultado de esta devolución. ¿Aceptas ese tratamiento?'))return;inventoryPolicy='carrying';}
-    await this.executeFinancialOperation('reversePurchase',{purchaseId:id,reason,inventoryPolicy});this.showToast('Devolución de compra registrada sin modificar otros saldos ni cierres.','success');
+    await this.executeFinancialOperation('reversePurchase',{purchaseId:id,reason,inventoryPolicy});this.showMutationToast('Devolución de compra registrada sin modificar otros saldos ni cierres.','success');
   }
 
   async deleteAbonoCompra(id) {
     if(!this.isAdminUser()||!this.canPerformAction('edit','supplier_payment'))return this.blockUnsafeOperation('Tu perfil no permite anular pagos.');
     if(!confirm('Se reabrirá únicamente la deuda pagada por este abono y se registrará su reintegro en la misma cuenta. ¿Confirmas que el dinero fue devuelto o que corresponde corregir este pago?'))return;
     const reason=prompt('Motivo y soporte de la anulación:');if(!reason)return;
-    await this.executeFinancialOperation('voidSupplierPayment',{paymentId:id,reason});this.showToast('Abono anulado con su distribución original y reintegro documentado.','success');
+    await this.executeFinancialOperation('voidSupplierPayment',{paymentId:id,reason});this.showMutationToast('Abono anulado con su distribución original y reintegro documentado.','success');
   }
 
   openAbonoModal(type, id) {
@@ -6026,7 +6040,7 @@ class NexusApp {
     if(!confirm('Ajustar esta deuda a cero NO registra un pago ni modifica caja o bancos. Se conservará el ajuste en auditoría. ¿Confirmas que la obligación debe quedar en $0?'))return;
     const raw=prompt('Motivo del ajuste de deuda (opcional):','');if(raw===null)return;
     const reason=raw.trim()||'Deuda dejada en cero por administrador';
-    await this.executeFinancialOperation('adjustSupplierDebt',{creditId:id,pendingAmount:0,reason});this.showToast('Deuda del proveedor dejada en $0.','success');
+    await this.executeFinancialOperation('adjustSupplierDebt',{creditId:id,pendingAmount:0,reason});this.showMutationToast('Deuda del proveedor dejada en $0.','success');
   }
 
   initCharts() {
@@ -8841,7 +8855,7 @@ class NexusApp {
     if(!this.isAdminUser())return this.showToast('Solo administración puede reversar ajustes.','danger');
     if(!confirm('¿Registrar el movimiento opuesto ahora? Los cierres anteriores se conservan.'))return;
     const reason=prompt('Motivo y soporte de la reversión:');if(!reason?.trim())return;
-    await this.executeFinancialOperation('reverseAccountAdjustment',{adjustmentId:adjId,reason});this.syncAllModules();this.openAccountMovementsModal(accountKey);this.showToast('Ajuste reversado con auditoría.','success');
+    await this.executeFinancialOperation('reverseAccountAdjustment',{adjustmentId:adjId,reason});this.syncAllModules();this.openAccountMovementsModal(accountKey);this.showMutationToast('Ajuste reversado con auditoría.','success');
   }
 
   openAccountAdjustmentModal(defaultAccountKey = 'cuenta_sharick') {
@@ -9623,7 +9637,7 @@ class NexusApp {
     if(!confirm('Se devolverá el stock a sus SKU originales y se registrará la devolución de los pagos de esta factura en las cuentas correspondientes. Los cierres anteriores se conservarán. ¿Confirmas que procede la devolución?'))return;
     const reason=prompt('Motivo de la devolución:');if(!reason)return;
     const args={saleId:txId,reason};if(Number(tx.bankFeeAmount)>0)args.refundBankFee=confirm('¿También se devolvió el recargo bancario de '+this.formatCurrency(tx.bankFeeAmount)+' al cliente? Aceptar registra esa salida adicional; Cancelar devuelve solamente el valor de la venta.');
-    await this.executeFinancialOperation('reverseSale',args);this.showToast('Venta reversada con devolución y trazabilidad por factura.','success');
+    await this.executeFinancialOperation('reverseSale',args);this.showMutationToast('Venta reversada con devolución y trazabilidad por factura.','success');
   }
 
   exportFinVentasExcel() {
@@ -10692,7 +10706,7 @@ class NexusApp {
     if(!untouched)args.inventoryPolicy='carrying';
     if(args.paidAmount>Number(po.paidAmount||0)){const method=document.getElementById('edit-po-payment-method')?.value||'Efectivo';args.payment={method,targetAccount:/efectivo/i.test(method)?'Caja Mostrador (Efectivo)':document.getElementById('edit-po-payment-account')?.value};}
     if(args.paidAmount<Number(po.paidAmount||0))args.refundAllocations=Array.from(document.querySelectorAll('[data-purchase-refund-id]')).filter(field=>Number(field.value)>0).map(field=>({paymentId:field.getAttribute('data-purchase-refund-id'),amount:Number(field.value)}));
-    await this.executeFinancialOperation('editPurchase',args);this.closeModal('edit-purchase-order-modal');this.showToast('Compra y producto actualizados correctamente.','success');
+    await this.executeFinancialOperation('editPurchase',args);this.closeModal('edit-purchase-order-modal');this.showMutationToast('Compra y producto actualizados correctamente.','success');
   }
 
   openEditSupplierCreditModal(cpId) {
@@ -10761,7 +10775,7 @@ class NexusApp {
   async saveEditedSupplierCredit(event) {
     event?.preventDefault();const id=document.getElementById('edit-sc-id')?.value;
     const reason=document.getElementById('edit-sc-reason')?.value?.trim()||'Ajuste manual de saldo de proveedor';
-    await this.executeFinancialOperation('adjustSupplierDebt',{creditId:id,pendingAmount:Number(document.getElementById('edit-sc-pending-amount')?.value),reason});this.closeModal('edit-supplier-credit-modal');this.showToast('Deuda ajustada sin registrar pagos ni movimientos de dinero.','success');
+    await this.executeFinancialOperation('adjustSupplierDebt',{creditId:id,pendingAmount:Number(document.getElementById('edit-sc-pending-amount')?.value),reason});this.closeModal('edit-supplier-credit-modal');this.showMutationToast('Deuda ajustada sin registrar pagos ni movimientos de dinero.','success');
   }
 
   openEditSupplierDebtFromModal() {
@@ -10805,7 +10819,7 @@ class NexusApp {
       });
     }
     this.closeModal('edit-supplier-modal');
-    this.showToast(`Deuda de ${supp.name} dejada en $0.`, 'success');
+    this.showMutationToast(`Deuda de ${supp.name} dejada en $0.`, 'success');
   }
 
   renderInvServiciosTable() {
@@ -11962,11 +11976,13 @@ class NexusApp {
       this.data.kpis.inventoryValue = Math.round(this.data.products.reduce((acc, pr) => acc + (this.getProductTotalCost(pr) || 0), 0) * 100) / 100;
     }
     this.syncAllCategoryGrams();
-    this.cart = this.cart.filter(item => String(item.product?.id) !== String(p.id));
-    this.renderCart();
     await this.savePersistence();
+    if (!this._lastSavePendingApproval) {
+      this.cart = this.cart.filter(item => String(item.product?.id) !== String(p.id));
+      this.renderCart();
+    }
     this.syncAllModules();
-    this.showToast(`Producto "${p.name}" eliminado y gramaje sincronizado`, 'warning');
+    this.showMutationToast(`Producto "${p.name}" eliminado y gramaje sincronizado`, 'warning');
   }
 
   renderInvActivosTable() {
@@ -25347,7 +25363,7 @@ class NexusApp {
     await this.savePersistence();
     this.syncAllModules();
     this.renderInformesMargenReal();
-    this.showToast(`Precio de venta de "${p.name}" fijado en ${this.formatCurrency(p.price)} / ${unit}`, 'success');
+    this.showMutationToast(`Precio de venta de "${p.name}" fijado en ${this.formatCurrency(p.price)} / ${unit}`, 'success');
   }
 
   /* --------------------------------------------------------------------------
@@ -29449,7 +29465,132 @@ class NexusApp {
     }
   }
 
-  openNotifications() { window.CharlesPush?.open(); }
+  showMutationToast(message, type = 'success') {
+    if (this._lastSavePendingApproval) return;
+    this.showToast(message, type);
+  }
+
+  updateApprovalsBadge() {
+    const badge = document.getElementById('notifications-badge');
+    if (!badge) return;
+    const list = Array.isArray(this.data?.approvalRequests) ? this.data.approvalRequests : [];
+    const isSuper = this.isSuperAdminRole(this.currentUser?.role);
+    const pendingCount = isSuper
+      ? list.filter(r => r && r.status === 'pending').length
+      : list.filter(r => r && r.status === 'pending' && r.requestedBy?.id === this.currentUser?.id).length;
+    if (pendingCount > 0) {
+      badge.textContent = pendingCount > 99 ? '99+' : String(pendingCount);
+      badge.hidden = false;
+    } else {
+      badge.textContent = '0';
+      badge.hidden = true;
+    }
+  }
+
+  renderApprovalsModal() {
+    const body = document.getElementById('approvals-modal-body');
+    if (!body) return;
+    const isSuper = this.isSuperAdminRole(this.currentUser?.role);
+    const all = Array.isArray(this.data?.approvalRequests) ? this.data.approvalRequests : [];
+    const items = isSuper ? all : all.filter(r => r?.requestedBy?.id === this.currentUser?.id);
+    const pending = items.filter(r => r && r.status === 'pending');
+    const history = items.filter(r => r && r.status !== 'pending').slice(0, 15);
+    const esc = v => this.escapeHtml ? this.escapeHtml(String(v ?? '')) : String(v ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+    const fmtDate = ts => ts ? new Date(ts).toLocaleString('es-CO', { dateStyle: 'short', timeStyle: 'short' }) : '';
+
+    const renderCard = (r, showActions) => {
+      const statusLabel = r.status === 'pending' ? 'Pendiente' : (r.status === 'approved' ? 'Aprobada' : 'Rechazada');
+      const detailsHtml = (r.details || []).length
+        ? `<ul class="approval-card-details">${r.details.map(d => `<li>${esc(d)}</li>`).join('')}</ul>`
+        : '';
+      const resolvedHtml = r.status !== 'pending' && r.resolvedBy
+        ? `<div class="approval-card-meta">Resuelto por <strong>${esc(r.resolvedBy.name)}</strong> • ${fmtDate(r.resolvedAt)}${r.resolutionNote ? ` • Nota: ${esc(r.resolutionNote)}` : ''}</div>`
+        : '';
+      const actionsHtml = showActions && r.status === 'pending'
+        ? `<div class="approval-card-actions">
+             <button type="button" class="btn btn-primary btn-sm" onclick="app.resolveApprovalRequest('${esc(r.id)}','approve')">✓ Aprobar y ejecutar</button>
+             <button type="button" class="btn btn-secondary btn-sm" onclick="app.resolveApprovalRequest('${esc(r.id)}','reject')">✕ Rechazar</button>
+           </div>`
+        : '';
+      return `<div class="approval-card">
+        <div class="approval-card-head">
+          <div>
+            <strong>${esc(r.title || r.actionType)}</strong>
+            <div class="approval-card-meta">ID: ${esc(r.id)} • Solicitado por <strong>${esc(r.requestedBy?.name || 'Usuario')}</strong> (${esc(r.requestedBy?.role || '')}) • ${fmtDate(r.requestedAt)}</div>
+          </div>
+          <span class="approval-pill ${esc(r.status)}">${statusLabel}</span>
+        </div>
+        ${r.summary ? `<div style="font-size:.88rem;margin-bottom:4px;">${esc(r.summary)}</div>` : ''}
+        ${detailsHtml}
+        ${resolvedHtml}
+        ${actionsHtml}
+      </div>`;
+    };
+
+    const heading = isSuper ? 'Solicitudes pendientes de aprobación' : 'Mis solicitudes pendientes';
+    const emptyMsg = isSuper
+      ? '<p style="color:var(--text-muted);margin:8px 0 16px;">No hay solicitudes pendientes por aprobar.</p>'
+      : '<p style="color:var(--text-muted);margin:8px 0 16px;">No tienes solicitudes pendientes. Cuando intentes editar o eliminar un producto, proveedor, gasto o reversar un movimiento, aparecerá aquí.</p>';
+
+    body.innerHTML = `
+      <h4 style="margin:0 0 10px;">${heading} (${pending.length})</h4>
+      ${pending.length ? pending.map(r => renderCard(r, isSuper)).join('') : emptyMsg}
+      ${history.length ? `<h4 style="margin:18px 0 10px;">Historial reciente</h4>${history.map(r => renderCard(r, false)).join('')}` : ''}
+    `;
+  }
+
+  async resolveApprovalRequest(id, decision) {
+    if (this._resolvingApproval) return;
+    if (!this.isSuperAdminRole(this.currentUser?.role)) {
+      this.showToast('Solo un Super Administrador puede aprobar o rechazar solicitudes.', 'warning');
+      return;
+    }
+    let note = '';
+    if (decision === 'reject') {
+      const input = prompt('Motivo del rechazo (opcional):', '');
+      if (input === null) return;
+      note = String(input).trim();
+    } else if (!confirm('¿Confirmas aprobar y ejecutar este movimiento ahora?')) {
+      return;
+    }
+    this._resolvingApproval = true;
+    try {
+      const endpoint = decision === 'approve' ? `/api/approvals/${encodeURIComponent(id)}/approve` : `/api/approvals/${encodeURIComponent(id)}/reject`;
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Nexus-Client': 'stabilized-v1', 'X-Nexus-Response-Mode': 'compact-v1' },
+        body: JSON.stringify({ note }),
+        signal: AbortSignal.timeout(90000)
+      });
+      const result = await res.json();
+      if (!res.ok || !result.success) throw new Error(result.error || 'No se pudo procesar la solicitud.');
+      if (result.data) {
+        const knownLogo = this.data.store?.branding?.logoUrl;
+        const replyLogo = result.data?.store?.branding?.logoUrl;
+        if (result.data?._transport?.mode === 'compact-v1' && String(knownLogo || '').startsWith('/api/branding/logo?') && String(replyLogo || '').startsWith('/api/branding/logo?revision=')) {
+          result.data.store.branding.logoUrl = knownLogo;
+        }
+        this.data = result.data;
+        this._lastServerUpdatedAt = result.updatedAt;
+        this._confirmedData = JSON.parse(JSON.stringify(result.data));
+        this.currentUser = this.data.users?.find(u => u.id === this.currentUser?.id) || this.currentUser;
+        try { this.writeBrowserStorage('nexus_pos_data', JSON.stringify(this.data)); } catch (_) {}
+        try { this.sanitizeLoadedData(); this.syncAllModules(); this.renderCart(); } catch (_) {}
+      }
+      this.renderApprovalsModal();
+      this.showToast(decision === 'approve' ? `✅ Solicitud ${id} aprobada y ejecutada.` : `Solicitud ${id} rechazada.`, decision === 'approve' ? 'success' : 'info');
+    } catch (error) {
+      this.showToast(error.message || 'Error al procesar solicitud.', 'danger');
+    } finally {
+      this._resolvingApproval = false;
+    }
+  }
+
+  async openNotifications() {
+    try { await this.syncRemoteDataIfChanged?.(); } catch (_) {}
+    this.renderApprovalsModal();
+    this.openModal('approvals-modal');
+  }
 
   openCustomerInCrm(customerId) {
     if (!this.hasPermission('crm', null)) {
