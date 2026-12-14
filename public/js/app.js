@@ -3699,7 +3699,7 @@ class NexusApp {
             return;
           }
           const nextMeasureType = document.getElementById('edit-prod-measure-type').value;
-          const nextWeightUnit = nextMeasureType === 'Pesaje' ? (document.getElementById('edit-prod-weight-unit')?.value || 'g') : (p.weightUnit || 'u.');
+          const nextWeightUnit = nextMeasureType === 'Pesaje' ? (document.getElementById('edit-prod-weight-unit')?.value || 'g') : 'u.';
           const pieceWeight = nextMeasureType === 'Unidades'
             ? (this.parseCleanNumber(document.getElementById('edit-prod-piece-weight')?.value) || 0)
             : Number(p.pieceWeight ?? p.weight ?? 0);
