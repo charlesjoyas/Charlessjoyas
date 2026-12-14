@@ -1235,4 +1235,30 @@ test('Instagram webhook verifies, ingests DM + mediaUrl, replies via Instagram G
 
   await assert.rejects(() => svc.fetchMediaUrl('https://evil.example/hack.jpg'), { code: 'UNTRUSTED_MEDIA_HOST' });
   await assert.rejects(() => svc.fetchMediaUrl('http://scontent.cdninstagram.com/v/photo.jpg'), { code: 'UNTRUSTED_MEDIA_HOST' });
+
+  // EAA Unified Login tokens route through graph.facebook.com/v21.0/{igAccountId}/messages
+  const fbUrls = [];
+  const svcEaa = createCrmService({
+    storage: createMemoryCrmStorage(),
+    readStore: async () => demoSeed(),
+    env: {},
+    fetchImpl: async (url) => {
+      fbUrls.push(String(url));
+      if (String(url).includes('/messages')) {
+        return { ok: true, status: 200, json: async () => ({ message_id: 'fb_ig_mid_1' }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ name: 'Elena', username: 'elena_ig' }) };
+    }
+  });
+  await svcEaa.updateSettings({
+    igEnabled: true,
+    igAccountId: '17841402224991648',
+    igAccessToken: 'EAA-UNIFIED-TOKEN',
+    igAppSecret: igSecret,
+    botEnabled: true,
+    sandboxMode: false
+  });
+  await svcEaa.handleInstagramWebhook({ body: igPayload, rawBody, signature });
+  assert.ok(fbUrls.some(u => u.startsWith('https://graph.facebook.com/v21.0/IGUSER-777')));
+  assert.ok(fbUrls.some(u => u === 'https://graph.facebook.com/v21.0/17841402224991648/messages'));
 });
