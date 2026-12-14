@@ -1513,28 +1513,29 @@
     },
     async saveSettings() {
       if (state.busy.savingSettings) return;
+      const payload = {
+        botEnabled: document.getElementById('crm-cfg-bot-enabled')?.checked,
+        sandboxMode: document.getElementById('crm-cfg-sandbox')?.checked,
+        phoneNumberId: document.getElementById('crm-cfg-phone-id')?.value,
+        wabaId: document.getElementById('crm-cfg-waba-id')?.value,
+        accessToken: document.getElementById('crm-cfg-token')?.value,
+        verifyToken: document.getElementById('crm-cfg-verify')?.value,
+        appSecret: document.getElementById('crm-cfg-secret')?.value,
+        igEnabled: document.getElementById('crm-cfg-ig-enabled')?.checked,
+        igAccountId: document.getElementById('crm-cfg-ig-id')?.value,
+        igAccessToken: document.getElementById('crm-cfg-ig-token')?.value,
+        igVerifyToken: document.getElementById('crm-cfg-ig-verify')?.value,
+        igAppSecret: document.getElementById('crm-cfg-ig-secret')?.value,
+        botName: document.getElementById('crm-cfg-bot-name')?.value,
+        botGreeting: document.getElementById('crm-cfg-bot-greeting')?.value,
+        botInstructions: document.getElementById('crm-cfg-bot-instructions')?.value
+      };
       state.busy.savingSettings = true;
       render();
       try {
         await api('/api/crm/settings', {
           method: 'POST',
-          body: JSON.stringify({
-            botEnabled: document.getElementById('crm-cfg-bot-enabled')?.checked,
-            sandboxMode: document.getElementById('crm-cfg-sandbox')?.checked,
-            phoneNumberId: document.getElementById('crm-cfg-phone-id')?.value,
-            wabaId: document.getElementById('crm-cfg-waba-id')?.value,
-            accessToken: document.getElementById('crm-cfg-token')?.value,
-            verifyToken: document.getElementById('crm-cfg-verify')?.value,
-            appSecret: document.getElementById('crm-cfg-secret')?.value,
-            igEnabled: document.getElementById('crm-cfg-ig-enabled')?.checked,
-            igAccountId: document.getElementById('crm-cfg-ig-id')?.value,
-            igAccessToken: document.getElementById('crm-cfg-ig-token')?.value,
-            igVerifyToken: document.getElementById('crm-cfg-ig-verify')?.value,
-            igAppSecret: document.getElementById('crm-cfg-ig-secret')?.value,
-            botName: document.getElementById('crm-cfg-bot-name')?.value,
-            botGreeting: document.getElementById('crm-cfg-bot-greeting')?.value,
-            botInstructions: document.getElementById('crm-cfg-bot-instructions')?.value
-          })
+          body: JSON.stringify(payload)
         });
         state.busy.savingSettings = false;
         await refresh();
