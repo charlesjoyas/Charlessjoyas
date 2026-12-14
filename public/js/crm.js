@@ -296,11 +296,37 @@
     return rowsHtml + footerHtml;
   }
 
+  function renderMessageMedia(m) {
+    if (!m?.mediaId) return '';
+    const url = `/api/crm/media/${encodeURIComponent(m.mediaId)}`;
+    if (m.mediaType === 'image' || m.mediaType === 'sticker') {
+      return `
+        <div class="crm-media-wrap">
+          <img src="${url}" alt="Imagen adjunta" class="crm-msg-image ${m.mediaType === 'sticker' ? 'is-sticker' : ''}" loading="lazy"
+            onclick="NexusCrm.openImagePreview(this.src)"
+            onerror="this.style.display='none';this.nextElementSibling.hidden=false;">
+          <div class="crm-media-fallback" hidden>⚠️ No se pudo cargar la imagen (archivo expirado o sin token).</div>
+        </div>
+      `;
+    }
+    if (m.mediaType === 'audio') {
+      return `<div class="crm-media-wrap"><audio controls preload="metadata" src="${url}" style="max-width:250px;height:36px;"></audio></div>`;
+    }
+    if (m.mediaType === 'video') {
+      return `<div class="crm-media-wrap"><video controls preload="metadata" src="${url}" class="crm-msg-video"></video></div>`;
+    }
+    if (m.mediaType === 'document') {
+      const fname = m.mediaFilename || 'documento';
+      return `<div class="crm-media-wrap"><a href="${url}" target="_blank" rel="noopener" download="${esc(fname)}" class="crm-doc-link">📄 Descargar ${esc(fname)}</a></div>`;
+    }
+    return `<div class="crm-media-wrap"><a href="${url}" target="_blank" rel="noopener" class="crm-doc-link">📎 Abrir archivo</a></div>`;
+  }
+
   function renderMessageRows(messages) {
     if (!messages.length) return '<div class="crm-empty">Aún no hay mensajes en este chat.</div>';
     return messages.map(m => `
       <div class="crm-msg-row ${esc(m.direction)} ${m.senderType === 'bot' ? 'bot' : ''}">
-        <div class="crm-msg-bubble">${esc(m.text)}</div>
+        <div class="crm-msg-bubble">${renderMessageMedia(m)}${esc(m.text)}</div>
         <div class="crm-msg-meta">
           <span>${m.senderType === 'bot' ? '🤖 Bot IA' : m.direction === 'inbound' ? esc(m.senderName || 'Cliente') : `👤 ${esc(m.senderName || 'Tú')}`}</span>
           <span>· ${esc(fmtTime(m.timestamp))}</span>
@@ -1350,6 +1376,31 @@
         render();
         state.app?.showToast(err.message, 'danger');
       }
+    },
+    openImagePreview(src) {
+      if (!src || typeof document === 'undefined') return;
+      let box = document.getElementById('crm-image-lightbox');
+      if (!box) {
+        box = document.createElement('div');
+        box.id = 'crm-image-lightbox';
+        box.className = 'crm-lightbox-backdrop';
+        box.innerHTML = `
+          <div class="crm-lightbox-card" onclick="event.stopPropagation()">
+            <div class="crm-lightbox-bar">
+              <a id="crm-lightbox-download" href="#" download="imagen-whatsapp" target="_blank" rel="noopener" class="btn btn-secondary text-xs">⬇ Descargar</a>
+              <button type="button" class="btn btn-primary text-xs" onclick="document.getElementById('crm-image-lightbox').style.display='none'">Cerrar ✕</button>
+            </div>
+            <img id="crm-lightbox-img" src="" alt="Vista previa" class="crm-lightbox-img" />
+          </div>
+        `;
+        box.addEventListener('click', () => { box.style.display = 'none'; });
+        document.body.appendChild(box);
+      }
+      const img = document.getElementById('crm-lightbox-img');
+      const dl = document.getElementById('crm-lightbox-download');
+      if (img) img.src = src;
+      if (dl) dl.href = src;
+      box.style.display = 'flex';
     }
   };
 })();

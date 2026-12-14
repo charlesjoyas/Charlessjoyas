@@ -984,3 +984,88 @@ test('buildPublicCatalogSummary matches 2-digit lengths like 50 cm / 45 cm and c
   assert.equal(gucci.priceUnit, 'por gramo (/g)');
   assert.equal(gucci.estimatedTotalCop, Math.round(6.66 * 430000));
 });
+
+test('Meta webhook saves mediaId/mediaMime on inbound image & document, and fetchMedia proxies safely', async () => {
+  const { createCrmService, createMemoryCrmStorage } = require('../lib/crm-service');
+  const storage = createMemoryCrmStorage();
+  const appSecret = 'test-secret-for-media';
+  const fetchMock = async (url) => {
+    if (String(url).includes('graph.facebook.com/v21.0/MED-IMG-1')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ url: 'https://lookaside.fbsbx.com/whatsapp_business/attachments/?mid=MED-IMG-1', mime_type: 'image/jpeg', file_size: 4 })
+      };
+    }
+    if (String(url).includes('graph.facebook.com/v21.0/MED-EVIL')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ url: 'https://evil.example/payload.jpg', mime_type: 'image/jpeg', file_size: 4 })
+      };
+    }
+    if (String(url).startsWith('https://lookaside.fbsbx.com/')) {
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => 'image/jpeg' },
+        arrayBuffer: async () => Uint8Array.from([1, 2, 3, 4]).buffer
+      };
+    }
+    throw new Error('Unexpected fetch URL: ' + url);
+  };
+
+  const svc = createCrmService({
+    storage,
+    readStore: async () => demoSeed(),
+    env: { WHATSAPP_APP_SECRET: appSecret, WHATSAPP_ACCESS_TOKEN: 'tok-media-123' },
+    fetchImpl: fetchMock
+  });
+
+  const payload = {
+    entry: [{
+      changes: [{
+        value: {
+          contacts: [{ wa_id: '573001234567', profile: { name: 'Laura Gómez' } }],
+          messages: [
+            {
+              id: 'wamid.img1',
+              from: '573001234567',
+              type: 'image',
+              image: { id: 'MED-IMG-1', mime_type: 'image/jpeg', caption: 'Esta cadena quiero' }
+            },
+            {
+              id: 'wamid.doc1',
+              from: '573001234567',
+              type: 'document',
+              document: { id: 'MED-DOC-1', mime_type: 'application/pdf', filename: 'comprobante.pdf' }
+            }
+          ]
+        }
+      }]
+    }]
+  };
+  const rawBody = Buffer.from(JSON.stringify(payload));
+  const sig = 'sha256=' + crypto.createHmac('sha256', appSecret).update(rawBody).digest('hex');
+
+  const res = await svc.handleMetaWebhook({ body: payload, rawBody, signature: sig });
+  assert.equal(res.processed, 2);
+
+  const ov = await svc.overview({});
+  const detail = await svc.getConversation(ov.conversations[0].id);
+  const imgMsg = detail.messages.find(m => m.waMessageId === 'wamid.img1');
+  const docMsg = detail.messages.find(m => m.waMessageId === 'wamid.doc1');
+  assert.equal(imgMsg.mediaType, 'image');
+  assert.equal(imgMsg.mediaId, 'MED-IMG-1');
+  assert.equal(imgMsg.mediaMime, 'image/jpeg');
+  assert.equal(docMsg.mediaType, 'document');
+  assert.equal(docMsg.mediaId, 'MED-DOC-1');
+  assert.equal(docMsg.mediaFilename, 'comprobante.pdf');
+
+  const fetched = await svc.fetchMedia('MED-IMG-1');
+  assert.equal(fetched.mimeType, 'image/jpeg');
+  assert.deepEqual(Array.from(fetched.buffer), [1, 2, 3, 4]);
+
+  await assert.rejects(() => svc.fetchMedia('../bad'), { code: 'INVALID_MEDIA_ID' });
+  await assert.rejects(() => svc.fetchMedia('MED-EVIL'), { code: 'UNTRUSTED_MEDIA_HOST' });
+});

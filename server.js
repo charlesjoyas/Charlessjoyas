@@ -345,6 +345,15 @@ app.get('/api/crm/conversations/:id', crmWrap(async (req, res) => res.json(await
 app.patch('/api/crm/conversations/:id', crmWrap(async (req, res) => res.json(await crmService.updateConversation(req.params.id, req.body || {}))));
 app.post('/api/crm/conversations/:id/messages', crmWrap(async (req, res) => res.json(await crmService.sendAgentMessage(req.params.id, req.body || {}, req.crmUser))));
 app.post('/api/crm/conversations/:id/ai-draft', crmWrap(async (req, res) => res.json(await crmService.generateDraft(req.params.id, req.body?.instruction || ''))));
+app.get('/api/crm/media/:mediaId', crmWrap(async (req, res) => {
+  const { buffer, mimeType } = await crmService.fetchMedia(req.params.mediaId);
+  const safeInline = /^(image\/(jpeg|jpg|png|webp|gif)|audio\/|video\/|application\/pdf$)/i.test(mimeType);
+  res.setHeader('Content-Type', safeInline ? mimeType : 'application/octet-stream');
+  if (!safeInline) res.setHeader('Content-Disposition', 'attachment');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'private, max-age=3600');
+  res.send(buffer);
+}));
 app.post('/api/crm/simulate-inbound', crmWrap(async (req, res) => res.json(await crmService.simulateInbound(req.body || {}))));
 app.post('/api/crm/settings', crmWrap(async (req, res) => {
   if (!req.crmCanConfigure) return res.status(403).json({ error: 'Sin permiso para configurar WhatsApp / Bot CRM.' });
