@@ -3721,17 +3721,20 @@ class NexusApp {
           }
 
           if (!nextSkuVal) throw new Error('El código/SKU es obligatorio.');
-          if (nextMeasureType !== (p.measureType || 'Pesaje') || nextWeightUnit !== (p.weightUnit || 'g') || Math.abs((isExtraCat ? 0 : pieceWeight) - Number(p.pieceWeight ?? p.weight ?? 0)) > 0.000001) {
-            throw new Error('Para cambiar la unidad de medida o el peso por pieza, crea otro SKU. El historial conserva la medida original.');
+          if ((NexusSafety.isChainLot(p) || NexusSafety.isScrapGold(p)) && (nextMeasureType !== (p.measureType || 'Pesaje') || nextWeightUnit !== (p.weightUnit || 'g') || Math.abs((isExtraCat ? 0 : pieceWeight) - Number(p.pieceWeight ?? p.weight ?? 0)) > 0.000001)) {
+            throw new Error('La medida de un lote o chatarra se conserva; usa su ingreso o reversión documentada.');
           }
           p.sku = nextSkuVal;
           p.name = nextProdName;
           p.measureType = nextMeasureType;
           p.weightUnit = nextWeightUnit;
-          p.unit = nextMeasureType === 'Unidades' ? (p.unit || nextWeightUnit) : nextWeightUnit;
+          p.unit = nextMeasureType === 'Unidades' ? 'u.' : nextWeightUnit;
           if (nextMeasureType === 'Unidades') {
             p.pieceWeight = isExtraCat ? 0 : pieceWeight;
             p.weight = isExtraCat ? 0 : pieceWeight;
+          } else {
+            p.pieceWeight = 0;
+            p.weight = 0;
           }
           p.isExtra = isExtraCat ? true : false;
           p.category = editCatId;
