@@ -26,6 +26,7 @@
     threadSearchTimer: null,
     usedServerSearch: false,
     drawerOpen: typeof window !== 'undefined' ? window.innerWidth >= 1360 : true,
+    mobileView: 'list',
     pollTimer: null,
     bgTimer: null,
     lastSignature: '',
@@ -345,9 +346,10 @@
     const unreadChats = (overview.conversations || []).filter(c => Number(c.unreadCount) > 0).length;
     const botChats = (overview.conversations || []).filter(c => c.botEnabled !== false).length;
 
+    const mobileModeClass = state.mobileView === 'chat' && conv ? 'mobile-show-chat' : 'mobile-show-list';
     return `
-      <div class="crm-workspace ${state.drawerOpen ? '' : 'drawer-closed'}">
-        <div class="crm-panel">
+      <div class="crm-workspace ${state.drawerOpen ? '' : 'drawer-closed'} ${mobileModeClass}">
+        <div class="crm-panel crm-list-panel">
           <div class="crm-list-head">
             <div style="display:flex; gap:0.4rem;">
               <input type="text" class="form-input" style="flex:1;" placeholder="Buscar nombre o teléfono..." value="${esc(state.searchQuery)}" oninput="NexusCrm.setSearch(this.value)">
@@ -364,7 +366,7 @@
           </div>
         </div>
 
-        <div class="crm-panel">
+        <div class="crm-panel crm-chat-panel">
           ${conv ? renderChatPane(conv, messages) : '<div class="crm-empty">Elige una conversación de la izquierda o pulsa <strong>+ Chat</strong> para iniciar una.</div>'}
         </div>
 
@@ -389,6 +391,7 @@
     return `
       <div class="crm-chat-head">
         <div class="crm-chat-contact">
+          <button type="button" class="btn btn-secondary text-xs crm-mobile-back-btn" onclick="NexusCrm.backToThreadList()" title="Volver a chats">← Chats</button>
           <span class="crm-avatar">${esc(initials(conv.contactName || conv.phone))}</span>
           <div class="crm-chat-contact-meta">
             <div class="crm-chat-contact-name">${esc(conv.contactName)} ${needsAdvisor ? '<span class="crm-badge alert-advisor" style="margin-left:4px;">⚠️ Pide asesor</span>' : ''}</div>
@@ -848,6 +851,8 @@
         if (res.conversation?.id) {
           state.selectedId = res.conversation.id;
           state.subTab = 'inbox';
+          state.mobileView = 'chat';
+          if (typeof window !== 'undefined' && window.innerWidth <= 960) state.drawerOpen = false;
         }
         await refresh();
       } catch (err) {
@@ -914,11 +919,21 @@
       state.selectedId = id;
       state.catalogPickerOpen = false;
       state.pendingMedia = null;
+      state.mobileView = 'chat';
+      if (typeof window !== 'undefined' && window.innerWidth <= 960) state.drawerOpen = false;
       await refresh();
+    },
+    backToThreadList() {
+      captureActiveDrafts();
+      state.mobileView = 'list';
+      state.drawerOpen = false;
+      render();
     },
     openFromPipeline(id) {
       state.selectedId = id;
       state.subTab = 'inbox';
+      state.mobileView = 'chat';
+      if (typeof window !== 'undefined' && window.innerWidth <= 960) state.drawerOpen = false;
       refresh();
     },
     async updateStage(id, stage) {
