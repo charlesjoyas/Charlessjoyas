@@ -218,7 +218,7 @@
     return list.filter(c => {
       if (state.quickFilter === 'unread' && !(Number(c.unreadCount) > 0)) return false;
       if (state.quickFilter === 'bot' && c.botEnabled === false) return false;
-      if (q && ![c.contactName, c.phone, c.lastMessagePreview, c.customerMatch?.name].some(v => String(v || '').toLowerCase().includes(q))) {
+      if (q && ![c.contactName, c.phone, c.externalUserId, c.lastMessagePreview, c.customerMatch?.name].some(v => String(v || '').toLowerCase().includes(q))) {
         return false;
       }
       return true;
@@ -271,12 +271,14 @@
     }
     const rowsHtml = items.map(c => {
       const needsAdvisor = (c.tags || []).includes('requiere_asesor');
+      const isIg = c.channel === 'instagram';
+      const displayLabel = c.contactName || c.externalUserId || c.phone || 'Cliente';
       return `
       <button type="button" class="crm-thread-item ${c.id === state.selectedId ? 'active' : ''}" onclick="NexusCrm.selectConversation('${esc(c.id)}')">
-        <span class="crm-avatar">${esc(initials(c.contactName || c.phone))}</span>
+        <span class="crm-avatar">${esc(initials(displayLabel))}</span>
         <div class="crm-thread-body">
           <div class="crm-thread-top">
-            <span class="crm-thread-name">${esc(c.contactName || c.phone)}</span>
+            <span class="crm-thread-name">${esc(displayLabel)}</span>
             <span class="crm-thread-time">${esc(fmtTime(c.lastMessageAt))}</span>
           </div>
           <div class="crm-thread-preview">${esc(c.lastMessagePreview || 'Sin mensajes')}</div>
@@ -286,6 +288,7 @@
               ${needsAdvisor ? '<span class="crm-badge alert-advisor">⚠️ Pide asesor</span>' : ''}
             </span>
             <span style="display:inline-flex; align-items:center; gap:0.3rem; font-size:0.74rem;">
+              <span title="${isIg ? 'Instagram Direct' : 'WhatsApp'}">${isIg ? '📸' : '💬'}</span>
               <span title="${c.botEnabled !== false ? 'Bot IA activo' : 'Atención manual'}">${c.botEnabled !== false ? '🤖' : '👤'}</span>
               ${c.unreadCount > 0 ? `<span class="crm-unread-dot">${c.unreadCount}</span>` : ''}
             </span>
@@ -300,8 +303,10 @@
   }
 
   function renderMessageMedia(m) {
-    if (!m?.mediaId) return '';
-    const url = `/api/crm/media/${encodeURIComponent(m.mediaId)}`;
+    if (!m?.mediaId && !m?.mediaUrl) return '';
+    const url = m.mediaId
+      ? `/api/crm/media/${encodeURIComponent(m.mediaId)}`
+      : `/api/crm/media-url?url=${encodeURIComponent(m.mediaUrl)}`;
     if (m.mediaType === 'image' || m.mediaType === 'sticker') {
       return `
         <div class="crm-media-wrap">
@@ -380,6 +385,7 @@
   function renderChatPane(conv, messages) {
     const quoteCount = (conv.quotedItems || []).length;
     const botOn = conv.botEnabled !== false;
+    const isIg = conv.channel === 'instagram';
     const needsAdvisor = (conv.tags || []).includes('requiere_asesor');
     const draft = state.drafts[conv.id] ?? '';
     const custHint = conv.customerMatch
@@ -387,15 +393,18 @@
         ? `✓ Cliente POS · ${conv.customerMatch.hasOverdue ? `⚠️ Mora (${conv.customerMatch.maxDaysOverdue}d): ` : (conv.customerMatch.separeCount > 0 ? '📦 Separe/Saldo: ' : '💳 Saldo: ')}${fmtMoney(conv.customerMatch.creditBalance)}`
         : '✓ Cliente POS · Al día')
       : 'Prospecto nuevo';
+    const channelSub = isIg
+      ? (conv.externalUserId ? `📸 Instagram DM · ${conv.externalUserId}` : '📸 Instagram DM')
+      : `💬 +${conv.phone}`;
 
     return `
       <div class="crm-chat-head">
         <div class="crm-chat-contact">
           <button type="button" class="btn btn-secondary text-xs crm-mobile-back-btn" onclick="NexusCrm.backToThreadList()" title="Volver a chats">← Chats</button>
-          <span class="crm-avatar">${esc(initials(conv.contactName || conv.phone))}</span>
+          <span class="crm-avatar">${esc(initials(conv.contactName || conv.externalUserId || conv.phone))}</span>
           <div class="crm-chat-contact-meta">
-            <div class="crm-chat-contact-name">${esc(conv.contactName)} ${needsAdvisor ? '<span class="crm-badge alert-advisor" style="margin-left:4px;">⚠️ Pide asesor</span>' : ''}</div>
-            <div class="crm-chat-contact-sub">+${esc(conv.phone)} · ${esc(custHint)}</div>
+            <div class="crm-chat-contact-name">${esc(conv.contactName || conv.externalUserId || conv.phone)} ${needsAdvisor ? '<span class="crm-badge alert-advisor" style="margin-left:4px;">⚠️ Pide asesor</span>' : ''}</div>
+            <div class="crm-chat-contact-sub">${esc(channelSub)} · ${esc(custHint)}</div>
           </div>
         </div>
         <div class="crm-chat-controls">
@@ -417,7 +426,7 @@
 
       <div class="crm-composer">
         <div class="crm-quick-chips">
-          <button type="button" class="crm-chip" onclick="NexusCrm.pickMedia()">📷 Foto / PDF</button>
+          ${isIg ? '' : '<button type="button" class="crm-chip" onclick="NexusCrm.pickMedia()">📷 Foto / PDF</button>'}
           <button type="button" class="crm-chip" onclick="NexusCrm.toggleCatalogPicker()">💎 Enviar joya / precio</button>
           <button type="button" class="crm-chip" id="crm-draft-btn" ${state.busy.drafting ? 'disabled' : ''} onclick="NexusCrm.suggestDraft('${esc(conv.id)}')">${state.busy.drafting ? '⏳ Redactando...' : '✨ Redactar con IA'}</button>
           <button type="button" class="crm-chip" onclick="NexusCrm.insertQuickText('separe')">💳 Info Plan Separe</button>
@@ -678,7 +687,7 @@
               ${cards.map(c => `
                 <div class="crm-pipeline-card">
                   <div style="font-weight:700; font-size:0.88rem;">${esc(c.contactName)}</div>
-                  <div style="font-size:0.74rem; color:var(--text-muted);">+${esc(c.phone)}</div>
+                  <div style="font-size:0.74rem; color:var(--text-muted);">${c.channel === 'instagram' ? '📸 Instagram DM' : '+' + esc(c.phone)}</div>
                   <div style="font-size:0.78rem; color:var(--text-muted);">${esc(c.lastMessagePreview || '')}</div>
                   <div style="display:flex; gap:0.3rem; margin-top:0.25rem;">
                     ${prevStage ? `<button type="button" class="btn btn-secondary text-xs" style="padding:3px 8px;" title="Mover atrás" onclick="NexusCrm.updateStage('${esc(c.id)}', '${prevStage}')">←</button>` : ''}
@@ -696,6 +705,7 @@
 
   function renderSettings(settings) {
     const webhookUrl = `${window.location.origin}/api/crm/whatsapp-webhook`;
+    const igWebhookUrl = `${window.location.origin}/api/crm/instagram-webhook`;
     return `
       <form onsubmit="event.preventDefault(); NexusCrm.saveSettings();" class="crm-settings-grid">
         <div class="card" style="display:grid; gap:0.8rem; align-content:start;">
@@ -732,7 +742,39 @@
         </div>
 
         <div class="card" style="display:grid; gap:0.8rem; align-content:start;">
-          <h3 style="margin:0;">2. Comportamiento del Bot IA</h3>
+          <h3 style="margin:0;">2. Conectar Instagram Direct (INS CRM)</h3>
+          <label style="display:flex; align-items:center; gap:0.45rem; font-weight:700; font-size:0.86rem;">
+            <input type="checkbox" id="crm-cfg-ig-enabled" ${settings.igEnabled ? 'checked' : ''}> Activar recepción y respuestas por Instagram DM
+          </label>
+          <p style="margin:0; font-size:0.82rem; color:var(--text-muted);">
+            <strong>Webhook URL:</strong> Pega esta URL en Meta Developers → INS CRM → Instagram → Webhooks:<br>
+            <code style="display:inline-block; margin-top:4px; user-select:all; padding:4px 8px; border-radius:6px; background:var(--bg-surface-hover);">${esc(igWebhookUrl)}</code>
+          </p>
+          <div>
+            <label class="form-label">Instagram Account ID (IG Business ID)</label>
+            <input type="text" id="crm-cfg-ig-id" class="form-input" value="${esc(settings.igAccountId || '')}" placeholder="ej. 17841400000000000">
+          </div>
+          <div>
+            <label class="form-label">Token de Acceso Instagram ${settings.hasIgAccessToken ? `(${esc(settings.igAccessTokenPreview)})` : ''}</label>
+            <input type="password" id="crm-cfg-ig-token" class="form-input" placeholder="${settings.hasIgAccessToken ? 'Dejar vacío para conservar el actual' : 'IGA... o EAA...'}">
+          </div>
+          <div>
+            <label class="form-label">Verify Token Instagram ${settings.hasIgVerifyToken ? `(${esc(settings.igVerifyTokenPreview)})` : ''}</label>
+            <input type="text" id="crm-cfg-ig-verify" class="form-input" placeholder="${settings.hasIgVerifyToken ? 'Dejar vacío para conservar el actual' : 'Opcional (usa el de WhatsApp si vacío)'}">
+          </div>
+          <details>
+            <summary style="cursor:pointer; font-size:0.82rem; font-weight:700; color:var(--text-muted);">Opciones avanzadas Instagram (App Secret)</summary>
+            <div style="display:grid; gap:0.65rem; margin-top:0.65rem;">
+              <div>
+                <label class="form-label">App Secret de la App INS CRM (SHA256)</label>
+                <input type="password" id="crm-cfg-ig-secret" class="form-input" placeholder="${settings.hasIgAppSecret ? 'Configurado (vacío para conservar)' : 'Opcional (usa el de WhatsApp si vacío)'}">
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <div class="card" style="display:grid; gap:0.8rem; align-content:start;">
+          <h3 style="margin:0;">3. Comportamiento del Bot IA</h3>
           <label style="display:flex; align-items:center; gap:0.45rem; font-weight:700; font-size:0.86rem;">
             <input type="checkbox" id="crm-cfg-bot-enabled" ${settings.botEnabled ? 'checked' : ''}> Responder automáticamente con Bot IA al recibir un mensaje nuevo
           </label>
@@ -1296,7 +1338,7 @@
       const phoneEl = document.getElementById('cust-phone-input');
       if (nameEl && conv.contactName && !conv.contactName.startsWith('+')) nameEl.value = conv.contactName;
       if (phoneEl) phoneEl.value = conv.phone || '';
-      app.showToast(`Completa el documento y guarda al cliente (${conv.phone}).`, 'info');
+      app.showToast(conv.phone ? `Completa el documento y guarda al cliente (${conv.phone}).` : 'Completa el documento y teléfono para guardar al cliente.', 'info');
     },
     openCreditAbono(creditId, customerId) {
       const app = state.app;
@@ -1484,6 +1526,11 @@
             accessToken: document.getElementById('crm-cfg-token')?.value,
             verifyToken: document.getElementById('crm-cfg-verify')?.value,
             appSecret: document.getElementById('crm-cfg-secret')?.value,
+            igEnabled: document.getElementById('crm-cfg-ig-enabled')?.checked,
+            igAccountId: document.getElementById('crm-cfg-ig-id')?.value,
+            igAccessToken: document.getElementById('crm-cfg-ig-token')?.value,
+            igVerifyToken: document.getElementById('crm-cfg-ig-verify')?.value,
+            igAppSecret: document.getElementById('crm-cfg-ig-secret')?.value,
             botName: document.getElementById('crm-cfg-bot-name')?.value,
             botGreeting: document.getElementById('crm-cfg-bot-greeting')?.value,
             botInstructions: document.getElementById('crm-cfg-bot-instructions')?.value

@@ -326,6 +326,28 @@ app.post('/api/crm/whatsapp-webhook', async (req, res) => {
     res.status(err.status || 500).json({ error: err.message });
   }
 });
+app.get('/api/crm/instagram-webhook', async (req, res) => {
+  if (!crmEnabled) return res.status(403).send('Módulo CRM deshabilitado.');
+  try {
+    const challenge = await crmService.verifyInstagramWebhook(req.query);
+    res.status(200).send(challenge);
+  } catch (err) {
+    res.status(err.status || 403).send(err.message);
+  }
+});
+app.post('/api/crm/instagram-webhook', async (req, res) => {
+  if (!crmEnabled) return res.status(403).json({ error: 'Módulo CRM deshabilitado.' });
+  try {
+    const result = await crmService.handleInstagramWebhook({
+      body: req.body,
+      rawBody: req.rawBody,
+      signature: req.headers['x-hub-signature-256']
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message, code: err.code });
+  }
+});
 
 // Authenticated CRM endpoints
 const crmWrap = fn => async (req, res) => {
@@ -348,6 +370,15 @@ app.post('/api/crm/conversations/:id/media', crmWrap(async (req, res) => res.jso
 app.post('/api/crm/conversations/:id/ai-draft', crmWrap(async (req, res) => res.json(await crmService.generateDraft(req.params.id, req.body?.instruction || ''))));
 app.get('/api/crm/media/:mediaId', crmWrap(async (req, res) => {
   const { buffer, mimeType } = await crmService.fetchMedia(req.params.mediaId);
+  const safeInline = /^(image\/(jpeg|jpg|png|webp|gif)|audio\/|video\/|application\/pdf$)/i.test(mimeType);
+  res.setHeader('Content-Type', safeInline ? mimeType : 'application/octet-stream');
+  if (!safeInline) res.setHeader('Content-Disposition', 'attachment');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'private, max-age=3600');
+  res.send(buffer);
+}));
+app.get('/api/crm/media-url', crmWrap(async (req, res) => {
+  const { buffer, mimeType } = await crmService.fetchMediaUrl(req.query.url || '');
   const safeInline = /^(image\/(jpeg|jpg|png|webp|gif)|audio\/|video\/|application\/pdf$)/i.test(mimeType);
   res.setHeader('Content-Type', safeInline ? mimeType : 'application/octet-stream');
   if (!safeInline) res.setHeader('Content-Disposition', 'attachment');

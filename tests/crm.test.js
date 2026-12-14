@@ -1119,3 +1119,120 @@ test('sendAgentMedia uploads image to Meta Graph API, sends WhatsApp image messa
     filename: 'x.html'
   }, { id: 'USR-1', name: 'Asesor' }), { code: 'INVALID_MEDIA_TYPE' });
 });
+
+test('Instagram webhook verifies, ingests DM + mediaUrl, replies via Instagram Graph, and fetchMediaUrl enforces host allowlist', async () => {
+  const { createCrmService, createMemoryCrmStorage } = require('../lib/crm-service');
+  const crypto = require('crypto');
+  const storage = createMemoryCrmStorage();
+  const igSecret = 'ig-secret-123';
+  const igCalls = [];
+
+  const fetchMock = async (url, opts = {}) => {
+    const u = String(url);
+    if (u.includes('graph.instagram.com/v21.0/IGUSER-777')) {
+      return { ok: true, status: 200, json: async () => ({ name: 'Camila IG', username: 'camilajoyas' }) };
+    }
+    if (u.includes('graph.instagram.com/v21.0/me/messages')) {
+      igCalls.push(JSON.parse(opts.body));
+      return { ok: true, status: 200, json: async () => ({ message_id: 'ig_mid_out_' + igCalls.length }) };
+    }
+    if (u.startsWith('https://scontent.cdninstagram.com/')) {
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => 'image/jpeg' },
+        arrayBuffer: async () => Uint8Array.from([9, 8, 7]).buffer
+      };
+    }
+    throw new Error('Unexpected fetch URL: ' + u);
+  };
+
+  const svc = createCrmService({
+    storage,
+    readStore: async () => demoSeed(),
+    env: {},
+    fetchImpl: fetchMock
+  });
+
+  await svc.updateSettings({
+    igEnabled: true,
+    igAccountId: '17841400001',
+    igAccessToken: 'IGA-TEST-TOKEN',
+    igVerifyToken: 'ig-verify-xyz',
+    igAppSecret: igSecret,
+    botEnabled: true,
+    sandboxMode: false
+  });
+
+  const challenge = await svc.verifyInstagramWebhook({
+    'hub.mode': 'subscribe',
+    'hub.verify_token': 'ig-verify-xyz',
+    'hub.challenge': 'CHAL-999'
+  });
+  assert.equal(challenge, 'CHAL-999');
+
+  await assert.rejects(() => svc.verifyInstagramWebhook({
+    'hub.mode': 'subscribe',
+    'hub.verify_token': 'wrong',
+    'hub.challenge': '1'
+  }), { status: 403 });
+
+  const igPayload = {
+    entry: [{
+      messaging: [
+        {
+          sender: { id: 'IGUSER-777' },
+          recipient: { id: '17841400001' },
+          message: { mid: 'ig_echo_1', is_echo: true, text: 'echo' }
+        },
+        {
+          sender: { id: 'IGUSER-777' },
+          recipient: { id: '17841400001' },
+          message: {
+            mid: 'ig_in_1',
+            text: 'Hola, precio de cadenas?',
+            attachments: [{ type: 'image', payload: { url: 'https://scontent.cdninstagram.com/v/photo.jpg' } }]
+          }
+        }
+      ]
+    }]
+  };
+  const rawBody = JSON.stringify(igPayload);
+  const signature = 'sha256=' + crypto.createHmac('sha256', igSecret).update(rawBody).digest('hex');
+
+  const hookRes = await svc.handleInstagramWebhook({ body: igPayload, rawBody, signature });
+  assert.equal(hookRes.ok, true);
+  assert.equal(hookRes.processed, 1);
+  assert.equal(igCalls.length, 1);
+  assert.equal(igCalls[0].recipient.id, 'IGUSER-777');
+  assert.ok(igCalls[0].message.text.length > 0);
+
+  const ov = await svc.overview({});
+  const igConv = ov.conversations.find(c => c.channel === 'instagram' && c.externalUserId === 'IGUSER-777');
+  assert.ok(igConv);
+  assert.ok(igConv.contactName.includes('Camila IG'));
+
+  const detail = await svc.getConversation(igConv.id);
+  const inboundMsg = detail.messages.find(m => m.waMessageId === 'ig_in_1');
+  assert.ok(inboundMsg);
+  assert.equal(inboundMsg.mediaType, 'image');
+  assert.equal(inboundMsg.mediaUrl, 'https://scontent.cdninstagram.com/v/photo.jpg');
+
+  const agentReply = await svc.sendAgentMessage(igConv.id, { text: 'Con gusto te ayudo!' }, { id: 'USR-1', name: 'Asesor' });
+  assert.equal(agentReply.message.deliveryStatus, 'sent');
+  assert.equal(igCalls.length, 2);
+  assert.equal(igCalls[1].message.text, 'Con gusto te ayudo!');
+
+  await assert.rejects(() => svc.sendAgentMedia(igConv.id, {
+    dataBase64: 'YWJj',
+    mimeType: 'image/png',
+    filename: 'a.png'
+  }, { id: 'USR-1', name: 'Asesor' }), { code: 'IG_MEDIA_UPLOAD_UNSUPPORTED' });
+
+  const media = await svc.fetchMediaUrl('https://scontent.cdninstagram.com/v/photo.jpg');
+  assert.equal(media.mimeType, 'image/jpeg');
+  assert.equal(media.fileSize, 3);
+
+  await assert.rejects(() => svc.fetchMediaUrl('https://evil.example/hack.jpg'), { code: 'UNTRUSTED_MEDIA_HOST' });
+  await assert.rejects(() => svc.fetchMediaUrl('http://scontent.cdninstagram.com/v/photo.jpg'), { code: 'UNTRUSTED_MEDIA_HOST' });
+});
