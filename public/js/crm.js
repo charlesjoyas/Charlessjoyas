@@ -149,6 +149,7 @@
 
   async function refresh(silent = false) {
     if (!state.app?.currentUser) return;
+    if (silent && state.busy.sending) return;
     try {
       const trimmedSearch = state.searchQuery.trim();
       const useServerQuery = Boolean(trimmedSearch && (state.overview?.hasMore || state.usedServerSearch));
@@ -303,7 +304,7 @@
     if (m.mediaType === 'image' || m.mediaType === 'sticker') {
       return `
         <div class="crm-media-wrap">
-          <img src="${url}" alt="Imagen adjunta" class="crm-msg-image ${m.mediaType === 'sticker' ? 'is-sticker' : ''}" loading="lazy"
+          <img src="${url}" alt="Imagen adjunta" title="Clic para ampliar" class="crm-msg-image ${m.mediaType === 'sticker' ? 'is-sticker' : ''}" loading="lazy"
             onclick="NexusCrm.openImagePreview(this.src)"
             onerror="this.style.display='none';this.nextElementSibling.hidden=false;">
           <div class="crm-media-fallback" hidden>⚠️ No se pudo cargar la imagen (archivo expirado o sin token).</div>
@@ -831,7 +832,7 @@
       }
     },
     hasUnsavedWork() {
-      if (state.busy.sending || state.busy.simulating || state.busy.savingSettings || state.busy.creatingChat) return true;
+      if (state.pendingMedia || state.busy.sending || state.busy.simulating || state.busy.savingSettings || state.busy.creatingChat) return true;
       return Boolean(state.selectedId && String(state.drafts[state.selectedId] || '').trim());
     },
     onCustomerSaved() {
@@ -1019,11 +1020,12 @@
         });
         let dataUrl = await readAsDataUrl(file);
         let finalMime = mime === 'image/jpg' ? 'image/jpeg' : mime;
+        let finalName = file.name || (isPdf ? 'documento.pdf' : 'imagen.jpg');
         if (isImg && (file.size > 1400 * 1024 || mime === 'image/gif')) {
           dataUrl = await new Promise((resolve, reject) => {
             const img = new Image();
             img.onload = () => {
-              const maxSide = 1600;
+              const maxSide = 1400;
               const scale = Math.min(1, maxSide / Math.max(img.width || 1, img.height || 1));
               const w = Math.max(1, Math.round(img.width * scale));
               const h = Math.max(1, Math.round(img.height * scale));
@@ -1031,26 +1033,28 @@
               canvas.width = w;
               canvas.height = h;
               canvas.getContext('2d').drawImage(img, 0, 0, w, h);
-              resolve(canvas.toDataURL('image/jpeg', 0.84));
+              resolve(canvas.toDataURL('image/jpeg', 0.82));
             };
             img.onerror = () => reject(new Error('No se pudo procesar la imagen.'));
             img.src = dataUrl;
           });
           finalMime = 'image/jpeg';
+          finalName = finalName.replace(/\.[^.]+$/, '') + '.jpg';
         }
-        const approxBytes = Math.round((dataUrl.length * 3) / 4);
-        if (approxBytes > 3.9 * 1024 * 1024) {
-          state.app?.showToast('El archivo es demasiado pesado (máx. 4 MB).', 'warning');
+        if (dataUrl.length > 4.2 * 1024 * 1024) {
+          state.app?.showToast('El archivo es demasiado pesado (máx. 3 MB).', 'warning');
           return;
         }
+        const approxBytes = Math.round((dataUrl.length * 3) / 4);
         state.pendingMedia = {
           dataBase64: dataUrl,
           mimeType: finalMime,
-          filename: file.name || (isPdf ? 'documento.pdf' : 'imagen.jpg'),
+          filename: finalName,
           previewUrl: isImg ? dataUrl : null,
           sizeLabel: approxBytes >= 1024 * 1024 ? `${(approxBytes / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(approxBytes / 1024))} KB`
         };
         render();
+        document.getElementById('crm-reply-input')?.focus();
       } catch (err) {
         state.app?.showToast(err.message || 'Error cargando archivo.', 'danger');
       }
@@ -1496,6 +1500,9 @@
           </div>
         `;
         box.addEventListener('click', () => { box.style.display = 'none'; });
+        document.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Escape' && box.style.display === 'flex') box.style.display = 'none';
+        });
         document.body.appendChild(box);
       }
       const img = document.getElementById('crm-lightbox-img');
