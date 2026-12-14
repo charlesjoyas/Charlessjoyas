@@ -1069,3 +1069,53 @@ test('Meta webhook saves mediaId/mediaMime on inbound image & document, and fetc
   await assert.rejects(() => svc.fetchMedia('../bad'), { code: 'INVALID_MEDIA_ID' });
   await assert.rejects(() => svc.fetchMedia('MED-EVIL'), { code: 'UNTRUSTED_MEDIA_HOST' });
 });
+
+test('sendAgentMedia uploads image to Meta Graph API, sends WhatsApp image message, and saves mediaId', async () => {
+  const { createCrmService, createMemoryCrmStorage } = require('../lib/crm-service');
+  const storage = createMemoryCrmStorage();
+  const calls = [];
+  const fetchMock = async (url, opts) => {
+    calls.push({ url: String(url), method: opts?.method, body: opts?.body });
+    if (String(url).endsWith('/media')) {
+      return { ok: true, status: 200, json: async () => ({ id: 'MED-OUT-99' }) };
+    }
+    if (String(url).endsWith('/messages')) {
+      return { ok: true, status: 200, json: async () => ({ messages: [{ id: 'wamid.out.img1' }] }) };
+    }
+    throw new Error('Unexpected URL: ' + url);
+  };
+
+  const svc = createCrmService({
+    storage,
+    readStore: async () => demoSeed(),
+    env: { WHATSAPP_ACCESS_TOKEN: 'tok-out-1', WHATSAPP_PHONE_NUMBER_ID: '1454513831082871', NEXUS_CRM_SANDBOX: '0' },
+    fetchImpl: fetchMock
+  });
+
+  const convRes = await svc.openOrCreateConversation({ phone: '573001112233', contactName: 'Ana' });
+  const tinyPngB64 = 'data:image/png;base64,' + Buffer.from([137, 80, 78, 71]).toString('base64');
+
+  const sent = await svc.sendAgentMedia(convRes.conversation.id, {
+    dataBase64: tinyPngB64,
+    mimeType: 'image/png',
+    filename: 'cadena.png',
+    caption: 'Mira esta cadena 18k'
+  }, { id: 'USR-1', name: 'Asesor' });
+
+  assert.equal(sent.message.mediaId, 'MED-OUT-99');
+  assert.equal(sent.message.mediaType, 'image');
+  assert.equal(sent.message.deliveryStatus, 'sent');
+  assert.equal(sent.message.waMessageId, 'wamid.out.img1');
+  assert.equal(sent.conversation.botEnabled, false);
+  assert.equal(calls.length, 2);
+  const msgBody = JSON.parse(calls[1].body);
+  assert.equal(msgBody.type, 'image');
+  assert.equal(msgBody.image.id, 'MED-OUT-99');
+  assert.equal(msgBody.image.caption, 'Mira esta cadena 18k');
+
+  await assert.rejects(() => svc.sendAgentMedia(convRes.conversation.id, {
+    dataBase64: 'YWJj',
+    mimeType: 'text/html',
+    filename: 'x.html'
+  }, { id: 'USR-1', name: 'Asesor' }), { code: 'INVALID_MEDIA_TYPE' });
+});

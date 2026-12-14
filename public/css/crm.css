@@ -485,6 +485,52 @@ body:has(#view-crm.active) #nexus-ai-fab {
   background: #0f172a;
 }
 
+.crm-pending-media {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.45rem 0.65rem;
+  margin-bottom: 0.45rem;
+  border-radius: 10px;
+  background: rgba(2, 132, 199, 0.12);
+  border: 1px solid rgba(2, 132, 199, 0.28);
+}
+
+.crm-pending-thumb {
+  width: 44px;
+  height: 44px;
+  object-fit: cover;
+  border-radius: 6px;
+  flex-shrink: 0;
+}
+
+.crm-pending-pdf {
+  padding: 0.35rem 0.5rem;
+  border-radius: 6px;
+  background: rgba(239, 68, 68, 0.15);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.crm-pending-info {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  font-size: 0.8rem;
+}
+
+.crm-pending-info strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.crm-pending-info small {
+  color: var(--text-muted);
+  font-size: 0.72rem;
+}
+
 /* Composer */
 .crm-composer {
   padding: 0.65rem 0.95rem 0.8rem;

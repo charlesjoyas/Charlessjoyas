@@ -344,6 +344,7 @@ app.post('/api/crm/conversations', crmWrap(async (req, res) => res.json(await cr
 app.get('/api/crm/conversations/:id', crmWrap(async (req, res) => res.json(await crmService.getConversation(req.params.id))));
 app.patch('/api/crm/conversations/:id', crmWrap(async (req, res) => res.json(await crmService.updateConversation(req.params.id, req.body || {}))));
 app.post('/api/crm/conversations/:id/messages', crmWrap(async (req, res) => res.json(await crmService.sendAgentMessage(req.params.id, req.body || {}, req.crmUser))));
+app.post('/api/crm/conversations/:id/media', crmWrap(async (req, res) => res.json(await crmService.sendAgentMedia(req.params.id, req.body || {}, req.crmUser))));
 app.post('/api/crm/conversations/:id/ai-draft', crmWrap(async (req, res) => res.json(await crmService.generateDraft(req.params.id, req.body?.instruction || ''))));
 app.get('/api/crm/media/:mediaId', crmWrap(async (req, res) => {
   const { buffer, mimeType } = await crmService.fetchMedia(req.params.mediaId);

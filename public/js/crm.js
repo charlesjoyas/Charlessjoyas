@@ -31,6 +31,7 @@
     lastSignature: '',
     drafts: {},
     noteDrafts: {},
+    pendingMedia: null,
     busy: { sending: false, simulating: false, drafting: false, savingSettings: false, creatingChat: false }
   };
 
@@ -412,14 +413,26 @@
 
       <div class="crm-composer">
         <div class="crm-quick-chips">
+          <button type="button" class="crm-chip" onclick="NexusCrm.pickMedia()">📷 Foto / PDF</button>
           <button type="button" class="crm-chip" onclick="NexusCrm.toggleCatalogPicker()">💎 Enviar joya / precio</button>
           <button type="button" class="crm-chip" id="crm-draft-btn" ${state.busy.drafting ? 'disabled' : ''} onclick="NexusCrm.suggestDraft('${esc(conv.id)}')">${state.busy.drafting ? '⏳ Redactando...' : '✨ Redactar con IA'}</button>
           <button type="button" class="crm-chip" onclick="NexusCrm.insertQuickText('separe')">💳 Info Plan Separe</button>
           <button type="button" class="crm-chip" onclick="NexusCrm.insertQuickText('ubicacion')">📍 Dirección tienda</button>
         </div>
+        <input type="file" id="crm-media-file" accept="image/jpeg,image/png,image/webp,application/pdf" hidden onchange="NexusCrm.handleMediaPicked(this)">
         ${state.catalogPickerOpen ? renderCatalogPicker(conv.id) : ''}
+        ${state.pendingMedia ? `
+          <div class="crm-pending-media">
+            ${state.pendingMedia.previewUrl ? `<img src="${state.pendingMedia.previewUrl}" alt="Adjunto" class="crm-pending-thumb">` : `<span class="crm-pending-pdf">📄 PDF</span>`}
+            <div class="crm-pending-info">
+              <strong>${esc(state.pendingMedia.filename)}</strong>
+              <small>${esc(state.pendingMedia.sizeLabel)} · Listo para enviar (escribe un texto opcional abajo)</small>
+            </div>
+            <button type="button" class="btn btn-secondary text-xs" onclick="NexusCrm.clearPendingMedia()">✕ Quitar</button>
+          </div>
+        ` : ''}
         <div class="crm-composer-row">
-          <textarea id="crm-reply-input" class="form-input" placeholder="Escribe tu mensaje aquí... (Enter para enviar)" oninput="NexusCrm.saveLocalDraft('${esc(conv.id)}', this.value)" onkeydown="if(event.key==='Enter' && !event.shiftKey){ event.preventDefault(); NexusCrm.sendMessage('${esc(conv.id)}'); }">${esc(draft)}</textarea>
+          <textarea id="crm-reply-input" class="form-input" placeholder="${state.pendingMedia ? 'Escribe un comentario opcional para la foto/PDF... (Enter para enviar)' : 'Escribe tu mensaje o pega una imagen (Ctrl+V)... (Enter para enviar)'}" oninput="NexusCrm.saveLocalDraft('${esc(conv.id)}', this.value)" onpaste="NexusCrm.handlePaste(event)" onkeydown="if(event.key==='Enter' && !event.shiftKey){ event.preventDefault(); NexusCrm.sendMessage('${esc(conv.id)}'); }">${esc(draft)}</textarea>
           <button type="button" id="crm-send-btn" class="btn btn-primary" ${state.busy.sending ? 'disabled' : ''} onclick="NexusCrm.sendMessage('${esc(conv.id)}')">${state.busy.sending ? 'Enviando...' : 'Enviar ➤'}</button>
         </div>
       </div>
@@ -899,6 +912,7 @@
       captureActiveDrafts();
       state.selectedId = id;
       state.catalogPickerOpen = false;
+      state.pendingMedia = null;
       await refresh();
     },
     openFromPipeline(id) {
@@ -933,15 +947,30 @@
       if (state.busy.sending) return;
       const input = document.getElementById('crm-reply-input');
       const text = input?.value?.trim() || '';
-      if (!text) return;
+      const media = state.pendingMedia;
+      if (!text && !media) return;
       state.busy.sending = true;
       const btn = document.getElementById('crm-send-btn');
-      if (btn) { btn.disabled = true; btn.textContent = 'Enviando...'; }
+      if (btn) { btn.disabled = true; btn.textContent = media ? 'Subiendo...' : 'Enviando...'; }
       try {
-        await api(`/api/crm/conversations/${encodeURIComponent(id)}/messages`, {
-          method: 'POST',
-          body: JSON.stringify({ text, pauseBot: true })
-        });
+        if (media) {
+          await api(`/api/crm/conversations/${encodeURIComponent(id)}/media`, {
+            method: 'POST',
+            body: JSON.stringify({
+              dataBase64: media.dataBase64,
+              mimeType: media.mimeType,
+              filename: media.filename,
+              caption: text,
+              pauseBot: true
+            })
+          });
+          state.pendingMedia = null;
+        } else {
+          await api(`/api/crm/conversations/${encodeURIComponent(id)}/messages`, {
+            method: 'POST',
+            body: JSON.stringify({ text, pauseBot: true })
+          });
+        }
         delete state.drafts[id];
         if (input) input.value = '';
         await refresh();
@@ -951,6 +980,79 @@
         state.busy.sending = false;
         const nextBtn = document.getElementById('crm-send-btn');
         if (nextBtn) { nextBtn.disabled = false; nextBtn.textContent = 'Enviar ➤'; }
+      }
+    },
+    pickMedia() {
+      document.getElementById('crm-media-file')?.click();
+    },
+    clearPendingMedia() {
+      state.pendingMedia = null;
+      render();
+    },
+    async handleMediaPicked(inputEl) {
+      const file = inputEl?.files?.[0];
+      if (inputEl) inputEl.value = '';
+      if (file) await this.stageMediaFile(file);
+    },
+    async handlePaste(event) {
+      const items = Array.from(event?.clipboardData?.items || []);
+      const imgItem = items.find(it => it.kind === 'file' && String(it.type || '').startsWith('image/'));
+      if (!imgItem) return;
+      event.preventDefault();
+      const file = imgItem.getAsFile();
+      if (file) await this.stageMediaFile(file);
+    },
+    async stageMediaFile(file) {
+      try {
+        const mime = String(file.type || '').toLowerCase();
+        const isPdf = mime === 'application/pdf';
+        const isImg = /^image\/(jpeg|jpg|png|webp|gif)$/.test(mime);
+        if (!isPdf && !isImg) {
+          state.app?.showToast('Solo se admiten imágenes (JPG, PNG, WEBP) o PDF.', 'warning');
+          return;
+        }
+        const readAsDataUrl = f => new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.onerror = () => reject(new Error('No se pudo leer el archivo.'));
+          reader.readAsDataURL(f);
+        });
+        let dataUrl = await readAsDataUrl(file);
+        let finalMime = mime === 'image/jpg' ? 'image/jpeg' : mime;
+        if (isImg && (file.size > 1400 * 1024 || mime === 'image/gif')) {
+          dataUrl = await new Promise((resolve, reject) => {
+            const img = new Image();
+            img.onload = () => {
+              const maxSide = 1600;
+              const scale = Math.min(1, maxSide / Math.max(img.width || 1, img.height || 1));
+              const w = Math.max(1, Math.round(img.width * scale));
+              const h = Math.max(1, Math.round(img.height * scale));
+              const canvas = document.createElement('canvas');
+              canvas.width = w;
+              canvas.height = h;
+              canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+              resolve(canvas.toDataURL('image/jpeg', 0.84));
+            };
+            img.onerror = () => reject(new Error('No se pudo procesar la imagen.'));
+            img.src = dataUrl;
+          });
+          finalMime = 'image/jpeg';
+        }
+        const approxBytes = Math.round((dataUrl.length * 3) / 4);
+        if (approxBytes > 3.9 * 1024 * 1024) {
+          state.app?.showToast('El archivo es demasiado pesado (máx. 4 MB).', 'warning');
+          return;
+        }
+        state.pendingMedia = {
+          dataBase64: dataUrl,
+          mimeType: finalMime,
+          filename: file.name || (isPdf ? 'documento.pdf' : 'imagen.jpg'),
+          previewUrl: isImg ? dataUrl : null,
+          sizeLabel: approxBytes >= 1024 * 1024 ? `${(approxBytes / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(approxBytes / 1024))} KB`
+        };
+        render();
+      } catch (err) {
+        state.app?.showToast(err.message || 'Error cargando archivo.', 'danger');
       }
     },
     async suggestDraft(id) {
