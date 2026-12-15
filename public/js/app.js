@@ -26744,7 +26744,10 @@ class NexusApp {
               ${!isPesaje && (p.pieceWeight || p.weight) > 0 ? `<span class="badge" style="background:#FEF3C7; color:#B45309; font-size:0.65rem; font-weight:700; padding:2px 5px; border-radius:4px;" title="Peso por unidad: ${p.pieceWeight || p.weight} g">⚖️ ${p.pieceWeight || p.weight}g</span>` : ''}
             </div>
           </div>
-          <div class="pos-product-title" title="${this.escapeHtml(p.name)}" style="font-size:0.92rem; font-weight:700; margin-bottom:0.25rem;">${this.escapeHtml(p.name)}</div>
+          <div style="display:flex; align-items:center; gap:0.5rem; margin-bottom:0.25rem;">
+            ${p.imageUrl ? `<img src="${this.escapeHtml(p.imageUrl)}" alt="" style="width:36px; height:36px; object-fit:cover; border-radius:6px; border:1px solid var(--border-color); flex-shrink:0;" loading="lazy">` : ''}
+            <div class="pos-product-title" title="${this.escapeHtml(p.name)}" style="font-size:0.92rem; font-weight:700; min-width:0;">${this.escapeHtml(p.name)}</div>
+          </div>
           <div style="font-size:0.75rem; color:var(--text-muted); margin-bottom:0.5rem; display:flex; justify-content:space-between; align-items:center;">
             <span>${this.escapeHtml(p.categoryName || p.category || 'General')}</span>
             <span style="font-weight:700; color:${isAgotado ? '#EF4444' : (isStockBajo ? '#D97706' : 'var(--emerald-text)')}; font-size:0.72rem;">${isAgotado ? 'Agotado' : `${p.stock} ${stockUnit}`}</span>
