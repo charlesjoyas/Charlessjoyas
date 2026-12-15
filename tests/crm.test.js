@@ -1321,15 +1321,26 @@ test('IG echo pauses bot, greetings/courtesy skip catalog dump, story replies ha
 
   const seed = demoSeed();
   seed.store.deepseekKey = 'ds-key-test';
-  seed.products.push({
-    id: 'PRD-GRACIAS',
-    sku: 'GR-1',
-    name: 'Dije 3 Gracias',
-    categoryId: 'CAT-1',
-    stock: 2,
-    price: 150000,
-    status: 'active'
-  });
+  seed.products.push(
+    {
+      id: 'PRD-GRACIAS',
+      sku: 'GR-1',
+      name: 'Dije 3 Gracias',
+      categoryId: 'CAT-1',
+      stock: 2,
+      price: 150000,
+      status: 'active'
+    },
+    {
+      id: 'PRD-10G',
+      sku: 'C10-1',
+      name: 'Cadena 10 gramos',
+      categoryId: 'CAT-1',
+      stock: 1,
+      price: 500000,
+      status: 'active'
+    }
+  );
 
   // Unmatched query returns 0 matching products instead of unrelated filler
   const noMatch = buildPublicCatalogSummary(seed, 'balines diamantados #6', []);
