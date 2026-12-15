@@ -1310,3 +1310,111 @@ test('Bot auto-pauses and tags requiere_asesor when AI reply notifies/escalates 
   assert.equal(r3.botMessage, null);
   assert.equal(deepSeekCalls, callsBefore);
 });
+
+test('IG echo pauses bot, greetings/courtesy skip catalog dump, story replies hand off cleanly, and IG strips asterisks', async () => {
+  const { createCrmService, createMemoryCrmStorage, buildPublicCatalogSummary } = require('../lib/crm-service');
+  const crypto = require('crypto');
+  const storage = createMemoryCrmStorage();
+  const igSecret = 'ig-secret-story';
+  const igOut = [];
+  let deepSeekCalls = 0;
+
+  const seed = demoSeed();
+  seed.store.deepseekKey = 'ds-key-test';
+  seed.products.push({
+    id: 'PRD-GRACIAS',
+    sku: 'GR-1',
+    name: 'Dije 3 Gracias',
+    categoryId: 'CAT-1',
+    stock: 2,
+    price: 150000,
+    status: 'active'
+  });
+
+  // Unmatched query returns 0 matching products instead of unrelated filler
+  const noMatch = buildPublicCatalogSummary(seed, 'balines diamantados #6', []);
+  assert.equal(noMatch.catalogStats.totalMatchingProducts, 0);
+  assert.equal(noMatch.products.length, 0);
+
+  const svc = createCrmService({
+    storage,
+    readStore: async () => seed,
+    env: {},
+    fetchImpl: async (url, opts = {}) => {
+      const u = String(url);
+      if (u.includes('deepseek.com')) {
+        deepSeekCalls += 1;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ model: 'deepseek-chat', choices: [{ message: { content: '*Dije* disponible' } }] })
+        };
+      }
+      if (u.includes('/messages')) {
+        const parsed = JSON.parse(opts.body);
+        igOut.push(parsed);
+        return { ok: true, status: 200, json: async () => ({ message_id: 'ig_bot_mid_' + igOut.length }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ name: 'Regina', username: 'regina_ig' }) };
+    }
+  });
+
+  await svc.updateSettings({
+    igEnabled: true,
+    igAccountId: '17841402224991648',
+    igAccessToken: 'EAA-TEST',
+    igAppSecret: igSecret,
+    botEnabled: true,
+    sandboxMode: false
+  });
+
+  const signAndSend = async (messaging) => {
+    const body = { entry: [{ messaging }] };
+    const rawBody = JSON.stringify(body);
+    const signature = 'sha256=' + crypto.createHmac('sha256', igSecret).update(rawBody).digest('hex');
+    return svc.handleInstagramWebhook({ body, rawBody, signature });
+  };
+
+  // 1. Human sends echo from Instagram mobile app -> pauses bot & stores agent message
+  await signAndSend([{
+    sender: { id: '17841402224991648' },
+    recipient: { id: 'IG-REGINA' },
+    message: { mid: 'ig_app_manual_1', is_echo: true, text: 'Te comparto número de guía' }
+  }]);
+  await signAndSend([{
+    sender: { id: 'IG-REGINA' },
+    recipient: { id: '17841402224991648' },
+    message: { mid: 'ig_regina_1', text: 'Muchas gracias' }
+  }]);
+  assert.equal(igOut.length, 0);
+  assert.equal(deepSeekCalls, 0);
+
+  // 2. Pure greeting on fresh IG chat does not dump catalog, strips asterisks, and does not call DeepSeek
+  await signAndSend([{
+    sender: { id: 'IG-CARLOS' },
+    recipient: { id: '17841402224991648' },
+    message: { mid: 'ig_carlos_1', text: 'Buenos días' }
+  }]);
+  assert.equal(igOut.length, 1);
+  assert.ok(!/800 opciones|Anillo Cristo|\d\s*g\)/i.test(igOut[0].message.text));
+  assert.ok(!igOut[0].message.text.includes('*'));
+  assert.equal(deepSeekCalls, 0);
+
+  // 3. IG Story reply ("Lindo lo tiene el número 10 gracias") hands off to advisor, strips asterisks, pauses bot
+  await signAndSend([{
+    sender: { id: 'IG-CARMEN' },
+    recipient: { id: '17841402224991648' },
+    message: {
+      mid: 'ig_story_1',
+      text: 'Lindo lo tiene el número 10 gracias',
+      reply_to: { story: { url: 'https://scontent.cdninstagram.com/story1.jpg' } }
+    }
+  }]);
+  assert.equal(igOut.length, 2);
+  assert.ok(!igOut[1].message.text.includes('*'));
+  assert.match(igOut[1].message.text, /asesor/i);
+  const ov = await svc.overview({});
+  const carmen = ov.conversations.find(c => c.externalUserId === 'IG-CARMEN');
+  assert.equal(carmen.botEnabled, false);
+  assert.ok(carmen.tags.includes('requiere_asesor'));
+});
