@@ -1428,4 +1428,15 @@ test('IG echo pauses bot, greetings/courtesy skip catalog dump, story replies ha
   const carmen = ov.conversations.find(c => c.externalUserId === 'IG-CARMEN');
   assert.equal(carmen.botEnabled, false);
   assert.ok(carmen.tags.includes('requiere_asesor'));
+
+  // 4. Agent replies from CRM -> subsequent IG echo with same text (even with different mid) is deduplicated
+  await svc.sendAgentMessage(carmen.id, { text: 'Hola Carmen, ya te reviso talla 10!' }, { id: 'USR-1', name: 'Santiago' });
+  await signAndSend([{
+    sender: { id: '17841402224991648' },
+    recipient: { id: 'IG-CARMEN' },
+    message: { mid: 'ig_echo_diff_mid', is_echo: true, text: 'Hola Carmen, ya te reviso talla 10!' }
+  }]);
+  const carmenDetail = await svc.getConversation(carmen.id);
+  const matchingMsgs = carmenDetail.messages.filter(m => m.text === 'Hola Carmen, ya te reviso talla 10!');
+  assert.equal(matchingMsgs.length, 1);
 });
