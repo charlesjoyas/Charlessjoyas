@@ -4879,7 +4879,10 @@ class NexusApp {
     const file = inputEl?.files?.[0];
     if (!file) return;
     const status = document.getElementById(`${prefix}-prod-image-status`);
+    const modalId = prefix === 'edit' ? 'edit-product-modal' : 'product-modal';
+    const submitBtn = document.querySelector(`#${modalId} button[type="submit"]`);
     if (status) status.textContent = 'Optimizando y subiendo...';
+    if (submitBtn) submitBtn.disabled = true;
     try {
       const { dataBase64, mimeType } = await this.compressImageToDataUrl(file, 800, 0.82);
       const res = await fetch('/api/media/upload-image', {
@@ -4895,6 +4898,7 @@ class NexusApp {
       if (status) status.textContent = '';
       this.showToast(err.message || 'Error subiendo foto.', 'danger');
     } finally {
+      if (submitBtn) submitBtn.disabled = false;
       if (inputEl) inputEl.value = '';
     }
   }
