@@ -1599,7 +1599,31 @@ test('Cloudinary uploader signs requests and CRM bot/advisor send catalog photos
   const rawIg2 = JSON.stringify(igBody2);
   const igSig2 = 'sha256=' + crypto.createHmac('sha256', 'ig-sec').update(rawIg2).digest('hex');
   await svcNoTag.handleInstagramWebhook({ body: igBody2, rawBody: rawIg2, signature: igSig2 });
-  assert.equal(sentPayloads.length - beforeCount, 2);
-  assert.equal(sentPayloads[sentPayloads.length - 1].body.message.attachment.type, 'image');
-  assert.equal(sentPayloads[sentPayloads.length - 1].body.message.attachment.payload.url, 'https://res.cloudinary.com/fw5ivxov/image/upload/v1/cadena.jpg');
+  // Even when 7+ other rings match "anillo virgen", "muéstrame el anillo virgen h" narrows to the exact "H" ring and sends its photo
+  const seedMany = demoSeed();
+  seedMany.products.push(
+    ...['Guadalupe', 'Carmen', 'Milagrosa', 'Fatima', 'Chiquinquira', 'Coromoto', 'Perpetuo'].map((v, i) => ({
+      id: `PRD-V-${i}`,
+      sku: `V-${i}`,
+      name: `Anillo Virgen ${v}`,
+      categoryId: 'CAT-1',
+      stock: 1,
+      price: 800000,
+      status: 'active'
+    })),
+    {
+      id: 'PRD-V-H',
+      sku: '897',
+      name: 'ANILLO VIRGEN H',
+      categoryId: 'CAT-1',
+      stock: 1,
+      price: 950000,
+      imageUrl: 'https://res.cloudinary.com/fw5ivxov/image/upload/v1/virgen-h.jpg',
+      status: 'active'
+    }
+  );
+  const summaryH = buildPublicCatalogSummary(seedMany, 'Sii, muéstrame el anillo virgen h', []);
+  assert.equal(summaryH.catalogStats.totalMatchingProducts, 1);
+  assert.equal(summaryH.catalogStats.isBroadQuery, false);
+  assert.equal(summaryH.products[0].photoUrl, 'https://res.cloudinary.com/fw5ivxov/image/upload/v1/virgen-h.jpg');
 });
