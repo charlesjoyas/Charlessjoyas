@@ -978,7 +978,13 @@ test('buildPublicCatalogSummary matches 2-digit lengths like 50 cm / 45 cm and c
   const res45 = buildPublicCatalogSummary(state, 'Y de 45 cm?', ['50 cm por ejemplo']);
   assert.ok(res45.products.some(p => p.name === 'Cadena Cucchi 45 cm'));
 
-  const resGucci = buildPublicCatalogSummary(state, 'Cadena Gucci 3 Oros', []);
+  const resGucciNoRate = buildPublicCatalogSummary(state, 'Cadena Gucci 3 Oros', [], {});
+  const gucciNoRate = resGucciNoRate.products.find(p => p.name === 'Cadena Gucci 3 Oros');
+  assert.ok(gucciNoRate);
+  assert.equal(gucciNoRate.estimatedTotalCop, 0);
+  assert.equal(gucciNoRate.suggestedUnitPrice, 0);
+
+  const resGucci = buildPublicCatalogSummary(state, 'Cadena Gucci 3 Oros', [], { oro14k: 430000 });
   const gucci = resGucci.products.find(p => p.name === 'Cadena Gucci 3 Oros');
   assert.ok(gucci);
   assert.equal(gucci.priceUnit, 'por gramo (/g)');
@@ -1677,6 +1683,25 @@ test('Bot gram rates per category apply ONLY to AI bot estimates (Pesaje & weigh
 
   const summaryUnit = buildPublicCatalogSummary(seed, 'Anillo Virgen Bot', [], ov.settings.botGramRates);
   assert.equal(summaryUnit.products[0].estimatedTotalCop, Math.round(7.56 * 420000));
+
+  // Unconfigured category (e.g. CAT-2 or rate 0) exposes NO prices to the AI bot (only weight/gramaje)
+  seed.products.push({
+    id: 'PRD-NORATE',
+    sku: 'NR-1',
+    name: 'Dije Sin Tarifa Bot',
+    categoryId: 'CAT-2',
+    category: 'CAT-2',
+    measureType: 'Pesaje',
+    weightUnit: 'g',
+    stock: 3.2,
+    price: 999000,
+    status: 'active'
+  });
+  const summaryNoRate = buildPublicCatalogSummary(seed, 'Dije Sin Tarifa Bot', [], ov.settings.botGramRates);
+  assert.equal(summaryNoRate.products[0].estimatedTotalCop, 0);
+  assert.equal(summaryNoRate.products[0].suggestedUnitPrice, 0);
+  assert.equal(summaryNoRate.products[0].price, 0);
+  assert.equal(summaryNoRate.catalogStats.priceRange, null);
 
   // POS / advisor catalogSearch and underlying store products remain untouched
   const posView = await svc.catalogSearch('Cadena Cubana Pesaje');
