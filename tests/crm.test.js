@@ -1627,3 +1627,60 @@ test('Cloudinary uploader signs requests and CRM bot/advisor send catalog photos
   assert.equal(summaryH.catalogStats.isBroadQuery, false);
   assert.equal(summaryH.products[0].photoUrl, 'https://res.cloudinary.com/fw5ivxov/image/upload/v1/virgen-h.jpg');
 });
+
+test('Bot gram rates per category apply ONLY to AI bot estimates (Pesaje & weighted Unidades) without altering POS/inventory prices', async () => {
+  const { createCrmService, createMemoryCrmStorage, buildPublicCatalogSummary } = require('../lib/crm-service');
+  const seed = demoSeed();
+  seed.products.push(
+    {
+      id: 'PRD-PESAJE-1',
+      sku: 'PES-1',
+      name: 'Cadena Cubana Pesaje',
+      categoryId: 'CAT-1',
+      category: 'CAT-1',
+      measureType: 'Pesaje',
+      weightUnit: 'g',
+      stock: 5.5,
+      price: 300000,
+      status: 'active'
+    },
+    {
+      id: 'PRD-UNIT-W',
+      sku: 'UNI-W',
+      name: 'Anillo Virgen Bot',
+      categoryId: 'CAT-1',
+      category: 'CAT-1',
+      measureType: 'Unidades',
+      pieceWeight: 7.56,
+      stock: 1,
+      price: 0,
+      status: 'active'
+    }
+  );
+
+  const svc = createCrmService({
+    storage: createMemoryCrmStorage(),
+    readStore: async () => seed,
+    env: {}
+  });
+
+  const saved = await svc.updateBotGramRates({ 'CAT-1': 420000, INVALID: -50 });
+  assert.deepEqual(saved.settings.botGramRates, { 'CAT-1': 420000 });
+
+  const ov = await svc.overview({});
+  assert.ok(Array.isArray(ov.categories) && ov.categories.length > 0);
+  assert.deepEqual(ov.settings.botGramRates, { 'CAT-1': 420000 });
+
+  const summary = buildPublicCatalogSummary(seed, 'Cadena Cubana Pesaje', [], ov.settings.botGramRates);
+  assert.equal(summary.products[0].estimatedTotalCop, Math.round(5.5 * 420000));
+  assert.equal(summary.products[0].suggestedUnitPrice, 420000);
+
+  const summaryUnit = buildPublicCatalogSummary(seed, 'Anillo Virgen Bot', [], ov.settings.botGramRates);
+  assert.equal(summaryUnit.products[0].estimatedTotalCop, Math.round(7.56 * 420000));
+
+  // POS / advisor catalogSearch and underlying store products remain untouched
+  const posView = await svc.catalogSearch('Cadena Cubana Pesaje');
+  assert.equal(posView.products[0].price, 300000);
+  assert.equal(seed.products.find(p => p.id === 'PRD-PESAJE-1').price, 300000);
+  assert.equal(seed.products.find(p => p.id === 'PRD-UNIT-W').price, 0);
+});

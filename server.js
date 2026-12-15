@@ -389,6 +389,7 @@ app.get('/api/crm/media-url', crmWrap(async (req, res) => {
   res.send(buffer);
 }));
 app.post('/api/crm/simulate-inbound', crmWrap(async (req, res) => res.json(await crmService.simulateInbound(req.body || {}))));
+app.post('/api/crm/bot-gram-rates', crmWrap(async (req, res) => res.json(await crmService.updateBotGramRates(req.body?.botGramRates || req.body || {}))));
 app.post('/api/crm/settings', crmWrap(async (req, res) => {
   if (!req.crmCanConfigure) return res.status(403).json({ error: 'Sin permiso para configurar WhatsApp / Bot CRM.' });
   res.json(await crmService.updateSettings(req.body || {}));

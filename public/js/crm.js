@@ -180,7 +180,7 @@
       state.detail = detail;
       const sig = snapshotSignature(overview, detail);
       if (silent && sig === state.lastSignature) return;
-      if (silent && (state.subTab === 'settings' || state.catalogPickerOpen)) {
+      if (silent && (state.subTab === 'settings' || state.subTab === 'rates' || state.catalogPickerOpen)) {
         state.lastSignature = sig;
         return;
       }
@@ -250,6 +250,7 @@
             <div class="crm-tabs" role="tablist">
               <button type="button" class="crm-tab-btn ${state.subTab === 'inbox' ? 'active' : ''}" onclick="NexusCrm.setSubTab('inbox')">💬 Chats (${m.total})</button>
               <button type="button" class="crm-tab-btn ${state.subTab === 'pipeline' ? 'active' : ''}" onclick="NexusCrm.setSubTab('pipeline')">📊 Embudo</button>
+              <button type="button" class="crm-tab-btn ${state.subTab === 'rates' ? 'active' : ''}" onclick="NexusCrm.setSubTab('rates')">💰 Tarifas Bot/g</button>
               <button type="button" class="crm-tab-btn ${state.subTab === 'settings' ? 'active' : ''}" onclick="NexusCrm.setSubTab('settings')">⚙️ Configurar</button>
             </div>
             ${settings.sandboxMode ? `<button type="button" class="btn btn-primary text-sm" onclick="NexusCrm.openSimulator()">📲 Probar mensaje</button>` : ''}
@@ -257,7 +258,7 @@
           </div>
         </div>
 
-        ${state.subTab === 'inbox' ? renderInbox(overview) : state.subTab === 'pipeline' ? renderPipeline(overview) : renderSettings(settings)}
+        ${state.subTab === 'inbox' ? renderInbox(overview) : state.subTab === 'pipeline' ? renderPipeline(overview) : state.subTab === 'rates' ? renderBotRates(overview, settings) : renderSettings(settings)}
       </div>
     `;
 
@@ -704,6 +705,52 @@
           `;
         }).join('')}
       </div>
+    `;
+  }
+
+  function renderBotRates(overview, settings) {
+    const categories = Array.isArray(overview?.categories) ? overview.categories : [];
+    const rates = settings?.botGramRates || {};
+    const rows = categories.map(cat => {
+      const currentVal = Number(rates[cat.id] || 0);
+      const formatted = currentVal > 0 ? currentVal.toLocaleString('es-CO') : '';
+      return `
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:0.75rem; padding:0.55rem 0.7rem; border:1px solid var(--border-color); border-radius:10px; background:var(--bg-surface-hover); flex-wrap:wrap;">
+          <div style="min-width:160px;">
+            <strong style="font-size:0.9rem;">${esc(cat.name)}</strong>
+            <div style="font-size:0.74rem; color:var(--text-muted);">
+              ${currentVal > 0 ? `Bot calcula a ${fmtMoney(currentVal)} / g` : 'Sin tarifa fija de bot (usa precio/cotización base)'}
+            </div>
+          </div>
+          <div style="display:flex; align-items:center; gap:0.4rem;">
+            <span style="font-size:0.82rem; color:var(--text-muted);">$</span>
+            <input type="text" inputmode="numeric" class="form-input" style="width:150px; font-weight:700;"
+              data-bot-rate-cat="${esc(cat.id)}" value="${esc(formatted)}" placeholder="ej. 420.000">
+            <span style="font-size:0.78rem; color:var(--text-muted);">COP/g</span>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    return `
+      <form onsubmit="event.preventDefault(); NexusCrm.saveBotGramRates();" class="crm-settings-grid" style="grid-template-columns: minmax(280px, 760px);">
+        <div class="card" style="display:grid; gap:0.85rem; align-content:start;">
+          <h3 style="margin:0;">💰 Precio del gramo para el Bot IA (por categoría)</h3>
+          <p style="margin:0; font-size:0.84rem; color:var(--text-muted); line-height:1.45;">
+            Configura aquí a cuánto está el gramo hoy, esta semana o este mes para las respuestas automáticas del Bot IA.
+            <strong>Solo afecta los estimados que da el bot</strong> (no modifica el inventario, costos ni precios del POS).
+            Para las categorías con tarifa configurada, el bot multiplicará los gramos de la joya por este valor. Déjalo vacío o en 0 para desactivar.
+          </p>
+          <div style="display:grid; gap:0.55rem;">
+            ${rows || '<div class="crm-empty">No se encontraron categorías activas.</div>'}
+          </div>
+          <div>
+            <button type="submit" class="btn btn-primary" ${state.busy.savingRates ? 'disabled' : ''} style="width:100%;">
+              ${state.busy.savingRates ? 'Guardando tarifas...' : '💾 Guardar tarifas del Bot'}
+            </button>
+          </div>
+        </div>
+      </form>
     `;
   }
 
@@ -1528,6 +1575,34 @@
       } finally {
         state.busy.simulating = false;
         if (btn) { btn.disabled = false; btn.textContent = 'Enviar prueba'; }
+      }
+    },
+    async saveBotGramRates() {
+      if (state.busy.savingRates) return;
+      const inputs = typeof document !== 'undefined' ? [...document.querySelectorAll('[data-bot-rate-cat]')] : [];
+      const botGramRates = {};
+      for (const el of inputs) {
+        const catId = el.getAttribute('data-bot-rate-cat');
+        const digits = String(el.value || '').replace(/[^\d]/g, '');
+        const val = digits ? Number(digits) : 0;
+        if (catId && val > 0 && Number.isFinite(val)) {
+          botGramRates[catId] = Math.round(val);
+        }
+      }
+      state.busy.savingRates = true;
+      render();
+      try {
+        await api('/api/crm/bot-gram-rates', {
+          method: 'POST',
+          body: JSON.stringify({ botGramRates })
+        });
+        state.busy.savingRates = false;
+        await refresh();
+        state.app?.showToast('Tarifas del Bot IA actualizadas (POS e inventario sin cambios).', 'success');
+      } catch (err) {
+        state.busy.savingRates = false;
+        render();
+        state.app?.showToast(err.message, 'danger');
       }
     },
     async saveSettings() {
