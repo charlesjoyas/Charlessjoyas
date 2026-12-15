@@ -1262,3 +1262,51 @@ test('Instagram webhook verifies, ingests DM + mediaUrl, replies via Instagram G
   assert.ok(fbUrls.some(u => u.startsWith('https://graph.facebook.com/v21.0/IGUSER-777')));
   assert.ok(fbUrls.some(u => u === 'https://graph.facebook.com/v21.0/17841402224991648/messages'));
 });
+
+test('Bot auto-pauses and tags requiere_asesor when AI reply notifies/escalates to an advisor, but stays active on normal estimates', async () => {
+  const { createCrmService, createMemoryCrmStorage } = require('../lib/crm-service');
+  const storage = createMemoryCrmStorage();
+  let mode = 'estimate';
+  let deepSeekCalls = 0;
+
+  const svc = createCrmService({
+    storage,
+    readStore: async () => ({
+      ...demoSeed(),
+      store: { ...demoSeed().store, deepseekKey: 'ds-key-test' }
+    }),
+    env: {},
+    fetchImpl: async (url) => {
+      if (String(url).includes('deepseek.com')) {
+        deepSeekCalls += 1;
+        const text = mode === 'estimate'
+          ? 'Tenemos cadena cubana en oro 18k. El estimado aproximado es de $1.200.000, sujeto a confirmación con asesor.'
+          : 'Ya notificamos a un asesor de nuestra joyería para revisar ese pedido especial y continuar la atención por este mismo chat.';
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ model: 'deepseek-chat', choices: [{ message: { content: text } }] })
+        };
+      }
+      throw new Error('Unexpected fetch URL: ' + url);
+    }
+  });
+
+  // 1. Normal estimate reply keeps bot active
+  const r1 = await svc.simulateInbound({ phone: '573009998877', contactName: 'Mateo', text: 'Precio de cadena cubana?' });
+  assert.equal(r1.conversation.botEnabled, true);
+  assert.ok(!r1.conversation.tags.includes('requiere_asesor'));
+
+  // 2. AI reply that notifies/hands off to an advisor auto-pauses bot
+  mode = 'handoff';
+  const r2 = await svc.simulateInbound({ phone: '573009998877', contactName: 'Mateo', text: 'Quiero un diseño personalizado con grabado' });
+  assert.ok(r2.botMessage);
+  assert.equal(r2.conversation.botEnabled, false);
+  assert.ok(r2.conversation.tags.includes('requiere_asesor'));
+
+  // 3. Follow-up message from client while waiting for advisor does NOT trigger bot again
+  const callsBefore = deepSeekCalls;
+  const r3 = await svc.simulateInbound({ phone: '573009998877', contactName: 'Mateo', text: 'Ok quedo atento' });
+  assert.equal(r3.botMessage, null);
+  assert.equal(deepSeekCalls, callsBefore);
+});
