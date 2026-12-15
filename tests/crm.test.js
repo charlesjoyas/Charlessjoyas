@@ -1552,4 +1552,54 @@ test('Cloudinary uploader signs requests and CRM bot/advisor send catalog photos
   const lastWa = sentPayloads[sentPayloads.length - 1];
   assert.equal(lastWa.body.type, 'image');
   assert.equal(lastWa.body.image.link, 'https://res.cloudinary.com/fw5ivxov/image/upload/v1/cadena.jpg');
+
+  // Even if DeepSeek forgets [[FOTO:...]] tag, asking "muéstrame" on a matched product with photoUrl sends the photo automatically
+  const svcNoTag = createCrmService({
+    storage: createMemoryCrmStorage(),
+    readStore: async () => seed,
+    getAiKey: async () => 'ds-key-test',
+    env: {},
+    fetchImpl: async (url, opts = {}) => {
+      const u = String(url);
+      if (u.includes('deepseek.com')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            model: 'deepseek-chat',
+            choices: [{ message: { content: '¡Claro! La Cadena Cubana Diamantada es una belleza. Aquí la puedes ver:' } }]
+          })
+        };
+      }
+      if (u.includes('/messages')) {
+        sentPayloads.push({ url: u, body: JSON.parse(opts.body) });
+        return { ok: true, status: 200, json: async () => ({ message_id: 'igmid_notag_' + sentPayloads.length }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ name: 'Gabriel', username: 'gabriel_440_' }) };
+    }
+  });
+  await svcNoTag.updateSettings({
+    igEnabled: true,
+    igAccountId: '17841402224991648',
+    igAccessToken: 'EAA-IG-TOK',
+    igAppSecret: 'ig-sec',
+    botEnabled: true,
+    sandboxMode: false
+  });
+  const beforeCount = sentPayloads.length;
+  const igBody2 = {
+    entry: [{
+      messaging: [{
+        sender: { id: 'IG-GABRIEL' },
+        recipient: { id: '17841402224991648' },
+        message: { mid: 'ig_p_2', text: 'Sii, muéstrame la Cadena Cubana Diamantada' }
+      }]
+    }]
+  };
+  const rawIg2 = JSON.stringify(igBody2);
+  const igSig2 = 'sha256=' + crypto.createHmac('sha256', 'ig-sec').update(rawIg2).digest('hex');
+  await svcNoTag.handleInstagramWebhook({ body: igBody2, rawBody: rawIg2, signature: igSig2 });
+  assert.equal(sentPayloads.length - beforeCount, 2);
+  assert.equal(sentPayloads[sentPayloads.length - 1].body.message.attachment.type, 'image');
+  assert.equal(sentPayloads[sentPayloads.length - 1].body.message.attachment.payload.url, 'https://res.cloudinary.com/fw5ivxov/image/upload/v1/cadena.jpg');
 });
