@@ -1440,3 +1440,116 @@ test('IG echo pauses bot, greetings/courtesy skip catalog dump, story replies ha
   const matchingMsgs = carmenDetail.messages.filter(m => m.text === 'Hola Carmen, ya te reviso talla 10!');
   assert.equal(matchingMsgs.length, 1);
 });
+
+test('Cloudinary uploader signs requests and CRM bot/advisor send catalog photos over WhatsApp and Instagram', async () => {
+  const { uploadImageToCloudinary } = require('../lib/cloudinary');
+  const { createCrmService, createMemoryCrmStorage, buildPublicCatalogSummary } = require('../lib/crm-service');
+  const crypto = require('crypto');
+
+  await assert.rejects(() => uploadImageToCloudinary({
+    dataBase64: 'data:image/jpeg;base64,AAAA'
+  }, {}, async () => ({})), { code: 'CLOUDINARY_NOT_CONFIGURED' });
+
+  await assert.rejects(() => uploadImageToCloudinary({
+    dataBase64: 'data:text/html;base64,PGgxPg=='
+  }, { CLOUDINARY_CLOUD_NAME: 'fw5ivxov', CLOUDINARY_API_KEY: 'k', CLOUDINARY_API_SECRET: 's' }, async () => ({})), { code: 'INVALID_IMAGE_TYPE' });
+
+  const up = await uploadImageToCloudinary({
+    dataBase64: 'data:image/jpeg;base64,' + Buffer.from([1, 2, 3]).toString('base64')
+  }, {
+    CLOUDINARY_CLOUD_NAME: 'fw5ivxov',
+    CLOUDINARY_API_KEY: '141452529824874',
+    CLOUDINARY_API_SECRET: 'sec-test'
+  }, async (url, opts) => {
+    assert.ok(String(url).includes('/fw5ivxov/image/upload'));
+    assert.equal(opts.method, 'POST');
+    return { ok: true, status: 200, json: async () => ({ secure_url: 'https://res.cloudinary.com/fw5ivxov/image/upload/v1/cadena.jpg', public_id: 'nexus-jewelry/products/cadena' }) };
+  });
+  assert.equal(up.url, 'https://res.cloudinary.com/fw5ivxov/image/upload/v1/cadena.jpg');
+
+  const seed = demoSeed();
+  seed.store.deepseekKey = 'ds-key-test';
+  seed.products.push({
+    id: 'PRD-PHOTO-1',
+    sku: 'PH-1',
+    name: 'Cadena Cubana Diamantada',
+    categoryId: 'CAT-1',
+    stock: 2,
+    price: 950000,
+    imageUrl: 'https://res.cloudinary.com/fw5ivxov/image/upload/v1/cadena.jpg',
+    status: 'active'
+  });
+
+  const catMatch = buildPublicCatalogSummary(seed, 'Cadena Cubana Diamantada', []);
+  assert.equal(catMatch.products[0].photoUrl, 'https://res.cloudinary.com/fw5ivxov/image/upload/v1/cadena.jpg');
+
+  const sentPayloads = [];
+  const svc = createCrmService({
+    storage: createMemoryCrmStorage(),
+    readStore: async () => seed,
+    getAiKey: async () => 'ds-key-test',
+    env: {},
+    fetchImpl: async (url, opts = {}) => {
+      const u = String(url);
+      if (u.includes('deepseek.com')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            model: 'deepseek-chat',
+            choices: [{
+              message: {
+                content: '¡Claro! Tenemos la Cadena Cubana Diamantada disponible ✨\n[[FOTO:https://res.cloudinary.com/fw5ivxov/image/upload/v1/cadena.jpg]]\n[[FOTO:https://evil.example/fake.jpg]]'
+              }
+            }]
+          })
+        };
+      }
+      if (u.includes('/messages')) {
+        sentPayloads.push({ url: u, body: JSON.parse(opts.body) });
+        return { ok: true, status: 200, json: async () => ({ messages: [{ id: 'wamid_' + sentPayloads.length }], message_id: 'igmid_' + sentPayloads.length }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ name: 'Cliente IG', username: 'cli_ig' }) };
+    }
+  });
+
+  await svc.updateSettings({
+    phoneNumberId: '1454513831082871',
+    accessToken: 'wa-tok',
+    appSecret: 'wa-sec',
+    igEnabled: true,
+    igAccountId: '17841402224991648',
+    igAccessToken: 'EAA-IG-TOK',
+    igAppSecret: 'ig-sec',
+    botEnabled: true,
+    sandboxMode: false
+  });
+
+  // Bot sends text + real catalog photo (drops hallucinated evil.example URL) via Instagram
+  const igBody = {
+    entry: [{
+      messaging: [{
+        sender: { id: 'IG-PHOTO-USER' },
+        recipient: { id: '17841402224991648' },
+        message: { mid: 'ig_p_1', text: 'Muéstrame la Cadena Cubana Diamantada' }
+      }]
+    }]
+  };
+  const rawIg = JSON.stringify(igBody);
+  const igSig = 'sha256=' + crypto.createHmac('sha256', 'ig-sec').update(rawIg).digest('hex');
+  await svc.handleInstagramWebhook({ body: igBody, rawBody: rawIg, signature: igSig });
+
+  assert.equal(sentPayloads.length, 2);
+  assert.ok(!sentPayloads[0].body.message.text.includes('[[FOTO:'));
+  assert.equal(sentPayloads[1].body.message.attachment.type, 'image');
+  assert.equal(sentPayloads[1].body.message.attachment.payload.url, 'https://res.cloudinary.com/fw5ivxov/image/upload/v1/cadena.jpg');
+
+  // Advisor manually sends product photo over WhatsApp
+  const waConv = await svc.openOrCreateConversation({ phone: '573005551234', contactName: 'Luis' });
+  const photoRes = await svc.sendProductPhoto(waConv.conversation.id, { productId: 'PRD-PHOTO-1' }, { id: 'USR-1', name: 'Asesor' });
+  assert.equal(photoRes.message.mediaType, 'image');
+  assert.equal(photoRes.message.mediaUrl, 'https://res.cloudinary.com/fw5ivxov/image/upload/v1/cadena.jpg');
+  const lastWa = sentPayloads[sentPayloads.length - 1];
+  assert.equal(lastWa.body.type, 'image');
+  assert.equal(lastWa.body.image.link, 'https://res.cloudinary.com/fw5ivxov/image/upload/v1/cadena.jpg');
+});

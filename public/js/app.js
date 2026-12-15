@@ -3632,6 +3632,7 @@ class NexusApp {
           stock,
           isExtra: isExtraCat ? true : false,
           minStock: measureType === 'Pesaje' ? (weightUnit === 'kg' ? 0.001 : (weightUnit === 'mg' ? 500 : 0.5)) : 2,
+          imageUrl: document.getElementById('new-prod-image-url')?.value?.trim() || '',
           status: !active ? 'inactive' : (stock > 0 ? 'active' : 'out_of_stock')
         };
 
@@ -3748,6 +3749,8 @@ class NexusApp {
           const costText = document.getElementById('edit-prod-cost')?.value || '';
           if (costText !== this.formatNumberWithCommas(p.cost, true)) p.cost = Math.max(0, this.parseMoneyInput(costText) || 0);
           p.price = Number(p.price || 0); // Preserva precio previo si existía, o 0 para fijar en POS
+          const nextImgUrl = document.getElementById('edit-prod-image-url')?.value?.trim() || '';
+          if (nextImgUrl || p.imageUrl) p.imageUrl = nextImgUrl;
 
           // GRAMAJE / CANTIDAD TOTAL DEL ARTÍCULO
           let rawStock = document.getElementById('edit-prod-stock')?.value;
@@ -4822,7 +4825,78 @@ class NexusApp {
     this.onMeasureTypeChange('new');
     this.onProductCategoryChange('new');
     this.updateProductCostProfitPreview('new');
+    this.setProductImagePreview('new', '');
     this.openModal('product-modal');
+  }
+
+  setProductImagePreview(prefix, url = '') {
+    const clean = String(url || '').trim();
+    const hidden = document.getElementById(`${prefix}-prod-image-url`);
+    const img = document.getElementById(`${prefix}-prod-image-preview`);
+    const clearBtn = document.getElementById(`${prefix}-prod-image-clear`);
+    const status = document.getElementById(`${prefix}-prod-image-status`);
+    if (hidden) hidden.value = clean;
+    if (img) {
+      img.src = clean;
+      img.style.display = clean ? 'block' : 'none';
+    }
+    if (clearBtn) clearBtn.style.display = clean ? 'inline-flex' : 'none';
+    if (status) status.textContent = clean ? 'Foto lista ✓' : '';
+  }
+
+  clearProductImage(prefix) {
+    const fileEl = document.getElementById(`${prefix}-prod-image-file`);
+    if (fileEl) fileEl.value = '';
+    this.setProductImagePreview(prefix, '');
+  }
+
+  compressImageToDataUrl(file, maxDim = 800, quality = 0.82) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('No se pudo leer la imagen.'));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error('Archivo de imagen inválido.'));
+        img.onload = () => {
+          const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+          const w = Math.max(1, Math.round(img.width * scale));
+          const h = Math.max(1, Math.round(img.height * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, w, h);
+          const out = canvas.toDataURL('image/jpeg', quality);
+          resolve({ dataBase64: out, mimeType: 'image/jpeg' });
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async handleProductImagePicked(prefix, inputEl) {
+    const file = inputEl?.files?.[0];
+    if (!file) return;
+    const status = document.getElementById(`${prefix}-prod-image-status`);
+    if (status) status.textContent = 'Optimizando y subiendo...';
+    try {
+      const { dataBase64, mimeType } = await this.compressImageToDataUrl(file, 800, 0.82);
+      const res = await fetch('/api/media/upload-image', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-nexus-client': 'stabilized-v1' },
+        body: JSON.stringify({ dataBase64, mimeType, folder: 'nexus-jewelry/products' })
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.url) throw new Error(json.error || 'No se pudo subir la foto.');
+      this.setProductImagePreview(prefix, json.url);
+      this.showToast('Foto de la joya subida.', 'success');
+    } catch (err) {
+      if (status) status.textContent = '';
+      this.showToast(err.message || 'Error subiendo foto.', 'danger');
+    } finally {
+      if (inputEl) inputEl.value = '';
+    }
   }
 
   findProductIdentity(id,sku=null) {
@@ -4885,6 +4959,7 @@ class NexusApp {
 
     this.onMeasureTypeChange('edit');
     this.updateProductCostProfitPreview('edit');
+    this.setProductImagePreview('edit', p.imageUrl || '');
     this.openModal('edit-product-modal');
   }
 
@@ -11905,7 +11980,10 @@ class NexusApp {
         <tr class="${rowClass}">
           <td><span class="font-bold text-xs" style="color:var(--text-subtle);">${this.escapeHtml(p.sku || p.id || '001')}</span></td>
           <td>
-            <div style="font-weight:700; color:var(--text-main);">${this.escapeHtml(p.name || 'Sin Nombre')}</div>
+            <div style="display:flex; align-items:center; gap:0.5rem;">
+              ${p.imageUrl ? `<img src="${this.escapeHtml(p.imageUrl)}" alt="" style="width:28px; height:28px; object-fit:cover; border-radius:6px; border:1px solid var(--border-color); flex-shrink:0;" loading="lazy">` : ''}
+              <div style="font-weight:700; color:var(--text-main);">${this.escapeHtml(p.name || 'Sin Nombre')}</div>
+            </div>
           </td>
           <td>${measureBadge}</td>
           <td><span class="text-xs bg-slate-100 px-2 py-1 rounded">${this.escapeHtml(p.categoryName || p.category || 'General')}</span></td>

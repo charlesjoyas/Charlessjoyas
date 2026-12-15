@@ -7,6 +7,7 @@ const {stateUpdate}=require('./lib/state-update');
 const localRecovery=require('./lib/local-recovery');
 const {createCrmService}=require('./lib/crm-service');
 const {createLocalFileCrmStorage,createMongoCrmStorage}=require('./lib/crm-storage');
+const {uploadImageToCloudinary}=require('./lib/cloudinary');
 const fs = require('fs');
 const path = require('path');
 const dns = require('dns');
@@ -367,6 +368,7 @@ app.get('/api/crm/conversations/:id', crmWrap(async (req, res) => res.json(await
 app.patch('/api/crm/conversations/:id', crmWrap(async (req, res) => res.json(await crmService.updateConversation(req.params.id, req.body || {}))));
 app.post('/api/crm/conversations/:id/messages', crmWrap(async (req, res) => res.json(await crmService.sendAgentMessage(req.params.id, req.body || {}, req.crmUser))));
 app.post('/api/crm/conversations/:id/media', crmWrap(async (req, res) => res.json(await crmService.sendAgentMedia(req.params.id, req.body || {}, req.crmUser))));
+app.post('/api/crm/conversations/:id/product-photo', crmWrap(async (req, res) => res.json(await crmService.sendProductPhoto(req.params.id, req.body || {}, req.crmUser))));
 app.post('/api/crm/conversations/:id/ai-draft', crmWrap(async (req, res) => res.json(await crmService.generateDraft(req.params.id, req.body?.instruction || ''))));
 app.get('/api/crm/media/:mediaId', crmWrap(async (req, res) => {
   const { buffer, mimeType } = await crmService.fetchMedia(req.params.mediaId);
@@ -391,6 +393,19 @@ app.post('/api/crm/settings', crmWrap(async (req, res) => {
   if (!req.crmCanConfigure) return res.status(403).json({ error: 'Sin permiso para configurar WhatsApp / Bot CRM.' });
   res.json(await crmService.updateSettings(req.body || {}));
 }));
+app.post('/api/media/upload-image', stateApi.authorizeMediaUpload, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const out = await uploadImageToCloudinary({
+      dataBase64: req.body?.dataBase64,
+      mimeType: req.body?.mimeType,
+      folder: req.body?.folder || 'nexus-jewelry/products'
+    });
+    res.json(out);
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message || 'Error subiendo imagen', code: err.code });
+  }
+});
 app.post('/api/auth/login', stateApi.login);
 app.get('/api/auth/session', stateApi.session);
 app.post('/api/auth/logout', stateApi.logout);

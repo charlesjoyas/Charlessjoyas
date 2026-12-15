@@ -469,11 +469,15 @@
       const stockBadge = p.stock <= 0 ? ' · <span style="color:#ef4444;">Agotado</span>' : '';
       return `
       <div class="crm-quote-item" style="background:var(--bg-surface);">
-        <div style="min-width:0;">
-          <strong>${esc(p.name)}</strong> <small style="color:var(--text-muted);">[${esc(p.sku)}]</small><br>
-          <small style="color:var(--text-muted);">Disp: ${esc(qtyLabel)} · ${priceHint}${stockBadge}</small>
+        <div style="display:flex; align-items:center; gap:0.5rem; min-width:0;">
+          ${p.imageUrl ? `<img src="${esc(p.imageUrl)}" alt="" style="width:34px; height:34px; object-fit:cover; border-radius:6px; border:1px solid var(--border-color); flex-shrink:0;" loading="lazy">` : ''}
+          <div style="min-width:0;">
+            <strong>${esc(p.name)}</strong> <small style="color:var(--text-muted);">[${esc(p.sku)}]</small><br>
+            <small style="color:var(--text-muted);">Disp: ${esc(qtyLabel)} · ${priceHint}${stockBadge}</small>
+          </div>
         </div>
-        <div style="display:flex; gap:0.3rem; flex-shrink:0;">
+        <div style="display:flex; gap:0.3rem; flex-shrink:0; flex-wrap:wrap; justify-content:flex-end;">
+          ${p.imageUrl ? `<button type="button" class="btn btn-secondary text-xs" onclick="NexusCrm.sendProductPhoto('${esc(convId)}', '${esc(p.id)}')" title="Enviar foto de esta joya">📸 Foto</button>` : ''}
           <button type="button" class="btn btn-secondary text-xs" onclick="NexusCrm.insertProductQuote('${esc(p.id)}')">Enviar texto</button>
           <button type="button" class="btn btn-primary text-xs" ${p.stock <= 0 ? 'disabled' : ''} onclick="NexusCrm.addProductToQuote('${esc(convId)}', '${esc(p.id)}')">+ Al POS</button>
         </div>
@@ -1195,6 +1199,21 @@
           if (seq === state.catalogReqSeq) state.app?.showToast(err.message, 'warning');
         }
       }, 180);
+    },
+    async sendProductPhoto(convId, productId) {
+      const p = state.catalogResults.find(item => item.id === productId);
+      if (!p || !p.imageUrl) return;
+      try {
+        await api(`/api/crm/conversations/${encodeURIComponent(convId)}/product-photo`, {
+          method: 'POST',
+          body: JSON.stringify({ productId: p.id, imageUrl: p.imageUrl, caption: p.name })
+        });
+        state.catalogPickerOpen = false;
+        await refresh();
+        state.app?.showToast(`Foto de "${p.name}" enviada.`, 'success');
+      } catch (err) {
+        state.app?.showToast(err.message, 'danger');
+      }
     },
     insertProductQuote(productId) {
       const p = state.catalogResults.find(item => item.id === productId);
