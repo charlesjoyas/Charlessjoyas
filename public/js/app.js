@@ -8996,6 +8996,7 @@ class NexusApp {
     const destGroup = document.getElementById('acc-adj-dest-group');
     const accLabel = document.getElementById('acc-adj-account-label');
     const amtLabel = document.getElementById('acc-adj-amount-label');
+    const amountInput = document.getElementById('acc-adj-amount-input');
 
     if (destGroup) destGroup.style.display = type === 'transfer' ? 'block' : 'none';
     if (accLabel) {
@@ -9006,6 +9007,16 @@ class NexusApp {
       else if (type === 'income') amtLabel.textContent = 'Monto a Ingresar / Sumar a la Cuenta ($ COP) *';
       else if (type === 'expense') amtLabel.textContent = 'Monto a Retirar / Descontar de la Cuenta ($ COP) *';
       else amtLabel.textContent = 'Monto a Transferir ($ COP) *';
+    }
+    if (amountInput) {
+      if (type === 'set_balance') {
+        const accountsMap = this.getAccountsFinancialSummary();
+        const accKey = document.getElementById('acc-adj-account-select')?.value;
+        const acc = accountsMap[accKey];
+        if (acc) amountInput.value = this.formatNumberWithCommas(Math.max(0, acc.balance));
+      } else {
+        amountInput.value = '';
+      }
     }
     this.updateAccountAdjustPreview();
   }
