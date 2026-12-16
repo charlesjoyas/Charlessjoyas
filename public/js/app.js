@@ -9029,7 +9029,7 @@ class NexusApp {
     const type = document.getElementById('acc-adj-type')?.value || 'set_balance';
     const accKey = document.getElementById('acc-adj-account-select')?.value;
     const destKey = document.getElementById('acc-adj-dest-select')?.value;
-    const rawVal = this.parseCleanNumber(document.getElementById('acc-adj-amount-input')?.value) || 0;
+    const rawVal = this.parseMoneyInput(document.getElementById('acc-adj-amount-input')?.value) || 0;
 
     const acc = accountsMap[accKey];
     if (!acc) {
@@ -9094,7 +9094,7 @@ class NexusApp {
     const type = document.getElementById('acc-adj-type')?.value || 'set_balance';
     const accKey = document.getElementById('acc-adj-account-select')?.value;
     const destKey = document.getElementById('acc-adj-dest-select')?.value;
-    const rawVal = this.parseCleanNumber(document.getElementById('acc-adj-amount-input')?.value);
+    const rawVal = this.parseMoneyInput(document.getElementById('acc-adj-amount-input')?.value);
     const conceptRaw = document.getElementById('acc-adj-concept-input')?.value?.trim() || '';
 
     const acc = accountsMap[accKey];
