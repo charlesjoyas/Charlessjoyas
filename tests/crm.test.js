@@ -1980,3 +1980,59 @@ test('CRM analytics HTTP endpoints evaluate quality with DeepSeek AI and persist
 
   assert.ok(state.settings || true);
 });
+
+test('CRM bot never promises or offers catalog photos when consulted products lack real photoUrl', async () => {
+  let capturedPrompt = '';
+  let turn = 0;
+  const { app, state } = buildHarness({
+    aiKey: 'sk-test-photo-guard',
+    fetchImpl: async (url, init) => {
+      if (String(url).includes('api.deepseek.com')) {
+        turn += 1;
+        const payload = JSON.parse(String(init?.body || '{}'));
+        capturedPrompt = payload.messages?.[0]?.content || '';
+        const content = turn === 1
+          ? '¡Claro! Tenemos el Anillo Compromiso Oro 18K. Te envío las fotos ahora mismo.'
+          : 'Tenemos el Anillo Compromiso Oro 18K disponible. ¿Te gustaría ver alguno en foto?';
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ choices: [{ message: { content } }] })
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ messages: [{ id: 'wamid.mock' }] }) };
+    }
+  });
+  state.products = [
+    { id: 'P-NO-FOTO', sku: '777', name: 'Anillo Compromiso Oro 18K', category: 'Oro 18K', stock: 3.5, weightUnit: 'g', measureType: 'Pesaje', price: 0, active: true, imageUrl: '' }
+  ];
+
+  await withServer(app, async baseUrl => {
+    const cookie = await loginAs(baseUrl, 'local@example.test');
+
+    // Turn 1: AI falsely promises to send photos -> guard overrides with honest advisor handoff
+    const r1 = await fetch(`${baseUrl}/api/crm/simulate-inbound`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', cookie, 'x-nexus-client': 'stabilized-v1' },
+      body: JSON.stringify({ phone: '573001119988', contactName: 'Laura', text: 'Muéstrame fotos del Anillo Compromiso Oro 18K' })
+    });
+    const d1 = await r1.json();
+    assert.equal(r1.status, 200, JSON.stringify(d1));
+    assert.ok(capturedPrompt.includes('"availablePhotosCount": 0'));
+    assert.ok(capturedPrompt.includes('"hasPhoto": false'));
+    assert.doesNotMatch(d1.botMessage.text, /te\s+env[ií]o\s+las\s+fotos/i);
+    assert.match(d1.botMessage.text, /no tengo fotos cargadas/i);
+    assert.equal(d1.conversation.botEnabled, false);
+    assert.ok(d1.conversation.tags.includes('requiere_asesor'));
+
+    // Turn 2 (new thread): AI asks if client wants photos when none exist -> offer sanitized
+    const r2 = await fetch(`${baseUrl}/api/crm/simulate-inbound`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', cookie, 'x-nexus-client': 'stabilized-v1' },
+      body: JSON.stringify({ phone: '573001119977', contactName: 'Mateo', text: 'Qué anillos de compromiso tienen' })
+    });
+    const d2 = await r2.json();
+    assert.equal(r2.status, 200, JSON.stringify(d2));
+    assert.doesNotMatch(d2.botMessage.text, /ver alguno en foto/i);
+  });
+});
