@@ -2021,7 +2021,8 @@ test('CRM bot never promises or offers catalog photos when consulted products la
     assert.ok(capturedPrompt.includes('"availablePhotosCount": 0'));
     assert.ok(capturedPrompt.includes('"hasPhoto": false'));
     assert.doesNotMatch(d1.botMessage.text, /te\s+env[ií]o\s+las\s+fotos/i);
-    assert.match(d1.botMessage.text, /no tengo fotos cargadas/i);
+    assert.doesNotMatch(d1.botMessage.text, /no tengo fotos/i);
+    assert.match(d1.botMessage.text, /asesor.*comparta las fotos/i);
     assert.equal(d1.conversation.botEnabled, false);
     assert.ok(d1.conversation.tags.includes('requiere_asesor'));
 
