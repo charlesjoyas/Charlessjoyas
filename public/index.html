@@ -38,12 +38,22 @@
           document.documentElement.classList.add('glass-booting');
           setTimeout(function () { document.documentElement.classList.remove('glass-booting'); }, 450);
         }
+        var u = null;
+        try { u = localStorage.getItem('nexus_pos_user'); } catch (_) {}
+        if (!u) {
+          document.documentElement.classList.add('boot-unauth');
+        } else {
+          document.documentElement.classList.add('auth-pending');
+          setTimeout(function () { document.documentElement.classList.remove('auth-pending'); }, 3000);
+        }
       } catch (_) {}
     })();
   </script>
   <style>
     html[data-theme="dark"] { background: #0B0F19; color: #F8FAFC; }
     html.glass-booting body { opacity: 0 !important; }
+    html.boot-unauth #app, html.auth-pending #app { display: none !important; visibility: hidden !important; }
+    html.boot-unauth #login-screen { display: flex !important; opacity: 1 !important; pointer-events: auto !important; }
   </style>
 
   <!-- Stylesheet -->
@@ -5828,7 +5838,7 @@
   <script src="js/safety.js?v=137" defer></script>
   <script src="js/ledger.js?v=2" defer></script>
   <script src="js/reconciliation.js?v=1" defer></script>
-  <script src="js/app.js?v=142" defer></script>
+  <script src="js/app.js?v=143" defer></script>
   <script src="js/chain-lots.js?v=121" defer></script>
   <script src="js/scrap-gold.js?v=132" defer></script>
   <script src="js/push-notifications.js?v=1" defer></script>

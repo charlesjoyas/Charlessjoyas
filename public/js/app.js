@@ -1648,6 +1648,8 @@ class NexusApp {
     this.currentUser = null;
     this.removeBrowserStorage('nexus_pos_user');
     this.removeBrowserStorage('nexus_pos_data');
+    document.documentElement.classList.remove('auth-pending');
+    document.documentElement.classList.add('boot-unauth');
     document.body.classList.add('not-authenticated');
     const overlay = document.getElementById('login-screen');
     if (overlay) { overlay.classList.add('active'); overlay.style.display='flex'; }
@@ -1708,6 +1710,7 @@ class NexusApp {
     this.currentUser = this.data.users.find(u => u.id === user.id);
     if (!this.currentUser) throw new Error('La cuenta no está disponible.');
     this.writeBrowserStorage('nexus_pos_user', JSON.stringify(this.currentUser));
+    document.documentElement.classList.remove('boot-unauth', 'auth-pending');
     document.body.classList.remove('not-authenticated');
     const overlay=document.getElementById('login-screen');
     if(overlay){overlay.classList.remove('active');overlay.style.display='none';}
@@ -1732,6 +1735,8 @@ class NexusApp {
     delete this._adminTargetUserPassword;
     this.removeBrowserStorage('nexus_pos_user');
     this.removeBrowserStorage('nexus_pos_data');
+    document.documentElement.classList.remove('auth-pending');
+    document.documentElement.classList.add('boot-unauth');
     document.body.classList.add('not-authenticated');
     document.querySelectorAll('.view-container').forEach(el => el.classList.remove('active'));
     document.querySelectorAll('.sub-view-pane').forEach(el => el.classList.remove('active'));
