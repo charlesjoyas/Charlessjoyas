@@ -14067,6 +14067,19 @@ class NexusApp {
     const shift = this.data.cashShiftLog || { status: 'Cerrado' };
     const isOpen = shift.status === 'Abierto';
 
+    const whBtn = document.getElementById('header-work-hours-btn');
+    const whSun = document.getElementById('work-hours-sun-icon');
+    const whMoon = document.getElementById('work-hours-moon-icon');
+    if (whBtn && whSun && whMoon) {
+      whBtn.classList.toggle('is-open', isOpen);
+      whBtn.classList.toggle('is-closed', !isOpen);
+      whSun.classList.toggle('hidden', !isOpen);
+      whMoon.classList.toggle('hidden', isOpen);
+      const label = isOpen ? 'En horario laboral' : 'Fuera del horario laboral';
+      whBtn.title = label;
+      whBtn.setAttribute('aria-label', label);
+    }
+
     if (isOpen) {
       const liveTotals = this.calculateShiftTotals();
       const currentExpected = liveTotals.expectedCashInDrawer;
@@ -14086,6 +14099,65 @@ class NexusApp {
         pillEl.title = `Turno CERRADO. Clic para abrir turno de caja.`;
       }
     }
+  }
+
+  onWorkHoursIconClick(ev) {
+    if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+    const btn = document.getElementById('header-work-hours-btn');
+    if (!btn) return;
+    btn.classList.remove('is-popping');
+    void btn.offsetWidth;
+    btn.classList.add('is-popping');
+
+    const existing = document.getElementById('work-hours-popover');
+    if (existing) {
+      if (typeof this._closeWorkHoursPopover === 'function') this._closeWorkHoursPopover();
+      else existing.remove();
+      return;
+    }
+
+    const shift = this.data.cashShiftLog || { status: 'Cerrado' };
+    const isOpen = shift.status === 'Abierto';
+    const titleText = isOpen ? 'En horario laboral' : 'Fuera del horario laboral';
+    const subText = isOpen
+      ? `Caja abierta${shift.openedAt ? ` desde ${this.escapeHtml(shift.openedAt)}` : ''}. Los tiempos del CRM se están midiendo en turno.`
+      : 'La caja está cerrada. Los mensajes que entren ahora no penalizan el score.';
+
+    const pop = document.createElement('div');
+    pop.id = 'work-hours-popover';
+    pop.className = 'work-hours-popover';
+    pop.setAttribute('role', 'status');
+    pop.innerHTML = `
+      <div class="work-hours-popover-title">
+        <span class="work-hours-popover-dot" style="background:${isOpen ? '#f59e0b' : '#38bdf8'}; box-shadow:0 0 0 3px ${isOpen ? 'rgba(245,158,11,0.22)' : 'rgba(56,189,248,0.22)'};"></span>
+        <span>${titleText}</span>
+      </div>
+      <div class="work-hours-popover-sub">${subText}</div>
+    `;
+    document.body.appendChild(pop);
+
+    const rect = btn.getBoundingClientRect();
+    const popRect = pop.getBoundingClientRect();
+    const left = Math.max(12, Math.min(window.innerWidth - popRect.width - 12, rect.left + rect.width / 2 - popRect.width / 2));
+    const top = rect.bottom + 10;
+    pop.style.left = `${Math.round(left)}px`;
+    pop.style.top = `${Math.round(top)}px`;
+
+    const cleanup = () => {
+      pop.remove();
+      document.removeEventListener('click', onDocClick);
+      if (this._workHoursTimer) {
+        clearTimeout(this._workHoursTimer);
+        this._workHoursTimer = null;
+      }
+      this._closeWorkHoursPopover = null;
+    };
+    const onDocClick = (e) => {
+      if (!pop.contains(e.target) && e.target !== btn && !btn.contains(e.target)) cleanup();
+    };
+    this._closeWorkHoursPopover = cleanup;
+    setTimeout(() => document.addEventListener('click', onDocClick), 0);
+    this._workHoursTimer = setTimeout(cleanup, 4000);
   }
 
   onHeaderCashPillClick() {
