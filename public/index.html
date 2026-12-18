@@ -25,11 +25,29 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="dns-prefetch" href="https://fonts.googleapis.com">
 
-  <!-- Preload critical stylesheet for faster first paint -->
-  <link rel="preload" href="css/styles.css?v=76" as="style" onload="this.onload=null;this.rel='stylesheet'">
-  <noscript><link rel="stylesheet" href="css/styles.css?v=76"></noscript>
+  <!-- Instant pre-paint theme & appearance boot to prevent light/classic FOUC -->
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem('nexus_pos_theme');
+        if (!t && window.matchMedia) t = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        if (t === 'dark' || t === 'light') document.documentElement.setAttribute('data-theme', t);
+        var a = localStorage.getItem('charles_ui_appearance_v1') === 'glass' ? 'glass' : 'classic';
+        document.documentElement.setAttribute('data-appearance', a);
+        if (a === 'glass') {
+          document.documentElement.classList.add('glass-booting');
+          setTimeout(function () { document.documentElement.classList.remove('glass-booting'); }, 450);
+        }
+      } catch (_) {}
+    })();
+  </script>
+  <style>
+    html[data-theme="dark"] { background: #0B0F19; color: #F8FAFC; }
+    html.glass-booting body { opacity: 0 !important; }
+  </style>
+
   <!-- Stylesheet -->
-  <link rel="stylesheet" href="css/styles.css?v=76">
+  <link rel="stylesheet" href="css/styles.css?v=77">
   <link rel="stylesheet" href="css/nexus_ai.css?v=64">
   <link rel="stylesheet" href="css/crm.css?v=8">
 
@@ -262,7 +280,7 @@
   <link rel="stylesheet" href="css/glass-tables.css?v=1" data-appearance="glass" media="not all">
   <link rel="stylesheet" href="css/glass-reports.css?v=2" data-appearance="glass" media="not all">
   <link rel="stylesheet" href="css/appearance-settings.css?v=1">
-  <script src="js/appearance.js?v=1"></script>
+  <script src="js/appearance.js?v=2"></script>
   <script src="js/glass-layout.js?v=2" defer></script>
 </head>
 <body>
@@ -545,8 +563,8 @@
             <span class="kbd-shortcut">Ctrl K</span>
           </div>
           <div class="store-status-pill" id="header-cash-status-pill" onclick="app.onHeaderCashPillClick()" style="cursor:pointer;" title="Ver estado del arqueo de caja">
-            <span class="status-dot-pulse" id="header-cash-dot"></span>
-            <span id="header-cash-text">Sucursal Central - Caja #1 (Abierta)</span>
+            <span class="status-dot-pulse" id="header-cash-dot" style="background-color:#64748b;box-shadow:none;"></span>
+            <span id="header-cash-text">Caja #1 · Verificando...</span>
           </div>
         </div>
 

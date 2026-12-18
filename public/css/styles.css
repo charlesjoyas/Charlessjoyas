@@ -798,6 +798,22 @@ h1, h2, h3, h4, .font-heading {
   display: none !important;
 }
 
+[data-theme="dark"] #theme-sun-icon {
+  display: none !important;
+}
+
+[data-theme="dark"] #theme-moon-icon {
+  display: block !important;
+}
+
+[data-theme="light"] #theme-sun-icon {
+  display: block !important;
+}
+
+[data-theme="light"] #theme-moon-icon {
+  display: none !important;
+}
+
 .work-hours-pill {
   display: inline-flex;
   align-items: center;
