@@ -30,6 +30,9 @@
     pollTimer: null,
     bgTimer: null,
     lastSignature: '',
+    knownConvActivity: {},
+    notifiedMsgKeys: new Set(),
+    activitySeeded: false,
     drafts: {},
     noteDrafts: {},
     pendingMedia: null,
@@ -157,6 +160,130 @@
     }
   }
 
+  function getToastStack() {
+    if (typeof document === 'undefined' || !document.body) return null;
+    let stack = document.getElementById('crm-toast-stack');
+    if (!stack) {
+      stack = document.createElement('div');
+      stack.id = 'crm-toast-stack';
+      stack.className = 'crm-toast-stack';
+      stack.setAttribute('aria-live', 'polite');
+      document.body.appendChild(stack);
+    }
+    return stack;
+  }
+
+  function dismissCrmToast(el) {
+    if (!el || !el.parentNode) return;
+    el.classList.add('is-leaving');
+    setTimeout(() => {
+      if (el.parentNode) el.parentNode.removeChild(el);
+    }, 220);
+  }
+
+  function showCrmMessageToast(conv, extraCount = 0) {
+    const stack = getToastStack();
+    if (!stack) return;
+    while (stack.children.length >= 3) {
+      stack.removeChild(stack.firstElementChild);
+    }
+    const toast = document.createElement('div');
+    toast.className = 'crm-msg-toast';
+    toast.setAttribute('role', 'button');
+    toast.setAttribute('tabindex', '0');
+
+    if (extraCount > 0) {
+      toast.innerHTML = `
+        <div class="crm-msg-toast-head">
+          <span class="crm-msg-toast-channel">💬 CRM</span>
+          <button type="button" class="crm-msg-toast-close" aria-label="Cerrar">✕</button>
+        </div>
+        <div class="crm-msg-toast-preview">+${extraCount} mensajes nuevos sin leer en el CRM</div>
+      `;
+    } else {
+      const isIg = String(conv.channel || '').toLowerCase() === 'instagram';
+      const channelLabel = isIg ? '📸 Instagram' : '💬 WhatsApp';
+      const sender = String(conv.contactName || conv.phone || 'Cliente').trim();
+      const rawPreview = String(conv.lastMessagePreview || 'Nuevo mensaje recibido').trim();
+      const preview = rawPreview.length > 95 ? `${rawPreview.slice(0, 92)}...` : rawPreview;
+      const needsAdvisor = Array.isArray(conv.tags) && conv.tags.includes('requiere_asesor');
+      toast.innerHTML = `
+        <div class="crm-msg-toast-head">
+          <span class="crm-msg-toast-channel ${isIg ? 'is-ig' : 'is-wa'}">${channelLabel}</span>
+          ${needsAdvisor ? '<span class="crm-msg-toast-tag">Pide asesor</span>' : ''}
+          <button type="button" class="crm-msg-toast-close" aria-label="Cerrar">✕</button>
+        </div>
+        <div class="crm-msg-toast-sender">${esc(sender)}</div>
+        <div class="crm-msg-toast-preview">${esc(preview)}</div>
+      `;
+    }
+
+    const closeBtn = toast.querySelector('.crm-msg-toast-close');
+    if (closeBtn) {
+      closeBtn.addEventListener('click', ev => {
+        ev.stopPropagation();
+        dismissCrmToast(toast);
+      });
+    }
+
+    const openConv = async () => {
+      dismissCrmToast(toast);
+      if (state.app && typeof state.app.switchView === 'function') {
+        state.app.switchView('crm');
+      }
+      state.subTab = 'inbox';
+      if (conv?.id && typeof window !== 'undefined' && window.NexusCrm?.selectConversation) {
+        await window.NexusCrm.selectConversation(conv.id);
+      }
+    };
+    toast.addEventListener('click', openConv);
+    toast.addEventListener('keydown', ev => {
+      if (ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault();
+        openConv();
+      }
+    });
+
+    stack.appendChild(toast);
+    setTimeout(() => dismissCrmToast(toast), 5500);
+  }
+
+  function detectAndNotifyNewMessages(overview, { excludeSelected = false } = {}) {
+    const convs = Array.isArray(overview?.conversations) ? overview.conversations : [];
+    if (!state.activitySeeded) {
+      convs.forEach(c => {
+        if (c?.id) state.knownConvActivity[c.id] = Number(c.lastMessageAt) || 0;
+      });
+      state.activitySeeded = true;
+      return;
+    }
+
+    const fresh = [];
+    convs.forEach(c => {
+      if (!c?.id) return;
+      const prevTs = Number(state.knownConvActivity[c.id] || 0);
+      const curTs = Number(c.lastMessageAt) || 0;
+      if (curTs > prevTs) state.knownConvActivity[c.id] = curTs;
+      if (curTs > prevTs && Number(c.unreadCount || 0) > 0) {
+        if (excludeSelected && c.id === state.selectedId) return;
+        const key = `${c.id}:${curTs}`;
+        if (state.notifiedMsgKeys.has(key)) return;
+        state.notifiedMsgKeys.add(key);
+        if (state.notifiedMsgKeys.size > 200) {
+          const firstKey = state.notifiedMsgKeys.values().next().value;
+          state.notifiedMsgKeys.delete(firstKey);
+        }
+        fresh.push(c);
+      }
+    });
+
+    if (!fresh.length) return;
+    fresh.slice(0, 2).forEach(c => showCrmMessageToast(c, 0));
+    if (fresh.length > 2) {
+      showCrmMessageToast(fresh[2], fresh.length - 2);
+    }
+  }
+
   function startBackgroundUnreadPolling() {
     if (state.bgTimer || typeof setInterval !== 'function') return;
     state.bgTimer = setInterval(async () => {
@@ -166,8 +293,9 @@
       try {
         const overview = await api('/api/crm/overview');
         syncNavBadge(overview.metrics?.unreadTotal || 0);
+        detectAndNotifyNewMessages(overview, { excludeSelected: false });
       } catch (_) {}
-    }, 15000);
+    }, 8000);
   }
 
   function stopBackgroundUnreadPolling() {
@@ -214,6 +342,7 @@
         }
       }
       syncNavBadge(overview.metrics?.unreadTotal || 0);
+      detectAndNotifyNewMessages(overview, { excludeSelected: state.subTab === 'inbox' });
       state.detail = detail;
       const sig = snapshotSignature(overview, detail);
       if (silent && sig === state.lastSignature) return;
@@ -1166,6 +1295,7 @@
         const overview = await api('/api/crm/overview');
         state.overview = overview;
         syncNavBadge(overview.metrics?.unreadTotal || 0);
+        detectAndNotifyNewMessages(overview, { excludeSelected: false });
       } catch (_) {}
     },
     reset() {
@@ -1188,6 +1318,11 @@
       state.catalogResults = [];
       state.catalogPickerOpen = false;
       state.lastSignature = '';
+      state.knownConvActivity = {};
+      state.notifiedMsgKeys = new Set();
+      state.activitySeeded = false;
+      const toastStack = typeof document !== 'undefined' ? document.getElementById('crm-toast-stack') : null;
+      if (toastStack) toastStack.innerHTML = '';
       state.subTab = 'inbox';
       state.analytics = null;
       state.analyticsDays = 30;
