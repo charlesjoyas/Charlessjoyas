@@ -6950,7 +6950,8 @@ body,
   .view-container.active .dashboard-kpi-grid > .kpi-card,
   .sub-view-pane.active .kpi-grid > .kpi-card,
   .work-hours-pill.is-popping,
-  .work-hours-popover {
+  .work-hours-popover,
+  body::after {
     animation: none !important;
   }
   .btn,
@@ -6962,5 +6963,83 @@ body,
   .modal-backdrop,
   .work-hours-pill {
     transition: none !important;
+  }
+}
+
+/* ============================================================================
+   SEASONAL WINTER / CHRISTMAS SUBTLE SNOW & FROST (NON-INVASIVE)
+   ============================================================================ */
+@media screen {
+  .kpi-card,
+  .compras-kpi-card,
+  .stat-card,
+  .crm-kpi-card {
+    position: relative;
+  }
+
+  .kpi-card::after,
+  .compras-kpi-card::after,
+  .stat-card::after,
+  .crm-kpi-card::after {
+    content: '';
+    position: absolute;
+    inset: -1px 0 0 0;
+    border-radius: inherit;
+    pointer-events: none;
+    z-index: 1;
+    background-image:
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 220 8' preserveAspectRatio='none'%3E%3Cpath d='M0,3 Q18,0 36,2.5 T72,2 T110,3 T148,1.8 T184,2.8 T220,2 L220,0 L0,0 Z' fill='rgba(232,245,255,0.82)'/%3E%3C/svg%3E"),
+      radial-gradient(ellipse 90px 44px at 0% 100%, rgba(219, 239, 255, 0.14), transparent 70%),
+      radial-gradient(ellipse 90px 44px at 100% 100%, rgba(196, 230, 255, 0.12), transparent 70%);
+    background-repeat: repeat-x, no-repeat, no-repeat;
+    background-position: top center, bottom left, bottom right;
+    background-size: 220px 7px, 100% 100%, 100% 100%;
+  }
+
+  [data-theme="light"] .kpi-card::after,
+  [data-theme="light"] .compras-kpi-card::after,
+  [data-theme="light"] .stat-card::after,
+  [data-theme="light"] .crm-kpi-card::after {
+    background-image:
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 220 8' preserveAspectRatio='none'%3E%3Cpath d='M0,3 Q18,0 36,2.5 T72,2 T110,3 T148,1.8 T184,2.8 T220,2 L220,0 L0,0 Z' fill='rgba(186,230,253,0.75)'/%3E%3C/svg%3E"),
+      radial-gradient(ellipse 90px 44px at 0% 100%, rgba(14, 165, 233, 0.08), transparent 70%),
+      radial-gradient(ellipse 90px 44px at 100% 100%, rgba(99, 102, 241, 0.06), transparent 70%);
+  }
+
+  @keyframes nexusSnowDrift {
+    0% { background-position: 0 0, 0 0; }
+    100% { background-position: 40px 360px, -28px 240px; }
+  }
+
+  body::after {
+    content: '';
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 4;
+    opacity: 0.28;
+    background-image:
+      radial-gradient(1.5px 1.5px at 24px 36px, rgba(255, 255, 255, 0.9), transparent),
+      radial-gradient(1px 1px at 96px 110px, rgba(224, 242, 254, 0.8), transparent),
+      radial-gradient(1.5px 1.5px at 178px 64px, rgba(255, 255, 255, 0.85), transparent),
+      radial-gradient(1px 1px at 256px 190px, rgba(186, 230, 253, 0.75), transparent),
+      radial-gradient(1.5px 1.5px at 310px 280px, rgba(255, 255, 255, 0.85), transparent),
+      radial-gradient(1px 1px at 142px 245px, rgba(224, 242, 254, 0.7), transparent);
+    background-size: 360px 360px, 240px 240px;
+    animation: nexusSnowDrift 28s linear infinite;
+  }
+
+  [data-theme="light"] body::after {
+    opacity: 0.16;
+  }
+}
+
+@media print {
+  body::after,
+  .kpi-card::after,
+  .compras-kpi-card::after,
+  .stat-card::after,
+  .crm-kpi-card::after {
+    display: none !important;
   }
 }
