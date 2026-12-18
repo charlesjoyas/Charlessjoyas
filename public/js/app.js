@@ -1699,13 +1699,20 @@ class NexusApp {
   async handleFormLogin() {
     if (this._loggingIn) return;
     this._loggingIn = true;
+    const root = document.documentElement;
+    root.classList.remove('boot-leaving');
+    root.classList.add('auth-pending');
     try {
       const res = await fetch('/api/auth/login', { method:'POST', headers:{'Content-Type':'application/json','X-Nexus-Client':'stabilized-v1','X-Nexus-Response-Mode':'compact-v1'}, body:JSON.stringify({email:document.getElementById('login-email')?.value?.trim(),password:document.getElementById('login-password')?.value}),signal:AbortSignal.timeout(25000) });
       const result = await res.json();
       if (!res.ok) throw new Error(result.error || 'No se pudo iniciar sesión.');
       await this.loginUser(result.user);
       const pwd=document.getElementById('login-password'); if(pwd) pwd.value='';
-    } catch (error) { this.currentUser=null; this.showToast(error.message, 'danger'); }
+    } catch (error) {
+      root.classList.remove('auth-pending', 'boot-leaving');
+      this.currentUser=null;
+      this.showToast(error.message, 'danger');
+    }
     finally { this._loggingIn = false; }
   }
 
