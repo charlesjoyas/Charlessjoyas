@@ -55,18 +55,19 @@
     html.glass-booting #login-screen,
     html.boot-unauth #app,
     html.auth-pending #app,
+    html.auth-pending #login-screen,
     html.boot-unauth #ai-copilot-drawer,
     html.auth-pending #ai-copilot-drawer {
       display: none !important;
       visibility: hidden !important;
     }
-    html.boot-unauth #login-screen { display: flex !important; opacity: 1 !important; pointer-events: auto !important; }
+    html.boot-unauth:not(.auth-pending) #login-screen { display: flex !important; opacity: 1 !important; pointer-events: auto !important; }
 
     /* Fullscreen Charles Joyas Boot Splash (paints instantly on frame 1) */
     #nexus-boot-splash {
       position: fixed;
       inset: 0;
-      z-index: 99998;
+      z-index: 100005;
       display: none;
       align-items: center;
       justify-content: center;
