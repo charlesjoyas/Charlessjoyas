@@ -13984,6 +13984,7 @@ class NexusApp {
       openedBy: this.data.cashShiftLog?.openedBy || currentOperator,
       openedAt: this.data.cashShiftLog?.openedAt || '',
       openedDate: this.data.cashShiftLog?.openedDate || this.getLocalDateStr(now),
+      openedTimestamp: this.data.cashShiftLog?.openedTimestamp || null,
       closedBy: currentOperator,
       closedAt: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       date: this.getLocalDateStr(now),

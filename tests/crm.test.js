@@ -1829,6 +1829,81 @@ test('buildCrmAnalyticsReport ignores closing courtesy/emojis, bot warranty Q&A,
   assert.ok(santiago.score >= 85);
 });
 
+test('buildCrmAnalyticsReport measures waits and unanswered status by real cash register open/close hours', () => {
+  // Day 1: Register open 09:00 -> 19:30 Bogota (-05:00)
+  // Day 2: Register open 09:00 -> 19:30 Bogota (-05:00), currently closed at 21:00 Bogota
+  const bogotaTs = (day, hh, mm) => Date.UTC(2026, 11, day, hh, mm, 0) + 5 * 3600000;
+  const nowClosedAtNight = bogotaTs(17, 21, 0);
+  const min = 60 * 1000;
+
+  const cashShiftsHistory = [
+    {
+      id: 'TRN-002',
+      shiftId: 'TURNO-002',
+      status: 'Cerrado',
+      openedDate: '2026-12-17',
+      openedAt: '09:00 a. m.',
+      closedAt: '07:30 p. m.',
+      date: '2026-12-17',
+      closedTimestamp: bogotaTs(17, 19, 30)
+    },
+    {
+      id: 'TRN-001',
+      shiftId: 'TURNO-001',
+      status: 'Cerrado',
+      openedTimestamp: bogotaTs(16, 9, 0),
+      closedTimestamp: bogotaTs(16, 19, 30),
+      openedDate: '2026-12-16',
+      openedAt: '09:00 a. m.',
+      closedAt: '07:30 p. m.'
+    }
+  ];
+  const cashShiftLog = { status: 'Cerrado' };
+
+  const conversations = [
+    { id: 'c-night-ok', contactName: 'Pedro Noche', channel: 'whatsapp', stage: 'cotizando' },
+    { id: 'c-night-pending', contactName: 'Laura 8PM', channel: 'instagram', stage: 'nuevo' }
+  ];
+  const messages = [
+    // Pedro writes Dec 16 21:00 (after 19:30 close); advisor answers Dec 17 09:06 (6m after 09:00 open)
+    { id: 'nm1', conversationId: 'c-night-ok', direction: 'inbound', senderType: 'customer', text: 'Precio pulsera?', timestamp: bogotaTs(16, 21, 0) },
+    { id: 'nm2', conversationId: 'c-night-ok', direction: 'outbound', senderType: 'agent', senderName: 'Santiago', text: 'Buenos días! Vale $650.000', timestamp: bogotaTs(17, 9, 6) },
+    // Laura writes Dec 17 20:15 (after 19:30 close), still unanswered at 21:00 while store is closed
+    { id: 'nm3', conversationId: 'c-night-pending', direction: 'inbound', senderType: 'customer', text: 'Tienen topitos?', timestamp: bogotaTs(17, 20, 15) }
+  ];
+
+  const report = buildCrmAnalyticsReport({
+    conversations,
+    messages,
+    cashShiftLog,
+    cashShiftsHistory,
+    days: 30,
+    nowTs: nowClosedAtNight
+  });
+
+  assert.equal(report.shiftContext.active, true);
+  assert.equal(report.shiftContext.isOpenNow, false);
+  assert.equal(report.shiftContext.shiftCount, 2);
+  // Real working wait is 6m, NOT 12h 6m!
+  const santiago = report.byAdvisor.find(a => a.name === 'Santiago');
+  assert.equal(santiago.avgResponseMs, 6 * min);
+  assert.equal(santiago.medianResponseMs, 6 * min);
+  assert.equal(santiago.under15mPct, 100);
+  assert.ok(santiago.score >= 70);
+
+  // Without cash-shift hours, the exact same 21:00 -> 09:06 turnaround would look like 12h+ and tank the score
+  const reportCalendar = buildCrmAnalyticsReport({ conversations, messages, days: 30, nowTs: nowClosedAtNight });
+  assert.equal(reportCalendar.byAdvisor[0].avgResponseMs, (12 * 60 + 6) * min);
+  assert.ok(santiago.score - reportCalendar.byAdvisor[0].score >= 30);
+
+  // Laura's 20:15 DM does NOT count as an in-shift abandonment while register is closed
+  assert.equal(report.summary.unansweredCount, 0);
+  assert.equal(report.summary.outOfHoursUnansweredCount, 1);
+  assert.equal(report.unansweredThreads.length, 1);
+  assert.equal(report.unansweredThreads[0].outOfHours, true);
+  assert.equal(report.unansweredThreads[0].calendarWaitingMs, 45 * min);
+});
+
 test('CRM analytics HTTP endpoints evaluate quality with DeepSeek AI and persist lastAiAudit', async () => {
   let aiHits = 0;
   const { app, state, crmService } = buildHarness({

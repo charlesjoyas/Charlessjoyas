@@ -913,7 +913,7 @@
           <div><span>Mediana Asesor</span><strong>${fmtDuration(c.medianAgentResponseMs)}</strong></div>
           <div><span>P90 Asesor</span><strong>${fmtDuration(c.p90AgentResponseMs)}</strong></div>
           <div><span>≤ 15 min</span><strong>${c.under15mPct !== null && c.under15mPct !== undefined ? `${c.under15mPct}%` : '—'}</strong></div>
-          <div><span>Sin responder</span><strong style="${(c.unansweredCount || 0) > 0 ? 'color:#ef4444;' : ''}">${c.unansweredCount || 0}</strong></div>
+          <div><span>Sin responder</span><strong style="${(c.unansweredCount || 0) > 0 ? 'color:#ef4444;' : ''}">${c.unansweredCount || 0}${c.outOfHoursUnansweredCount > 0 ? ` <small style="font-weight:600;color:#93c5fd;">(+${c.outOfHoursUnansweredCount}🌙)</small>` : ''}</strong></div>
         </div>
       </div>
     `;
@@ -929,13 +929,20 @@
       { d: 30, label: '30 días' }
     ];
 
+    const shiftCtx = data?.shiftContext || null;
+    const shiftBadge = shiftCtx?.active
+      ? (shiftCtx.isOpenNow
+          ? `🟢 Caja abierta${shiftCtx.currentShiftOpenedAt ? ` (${esc(shiftCtx.currentShiftOpenedAt)})` : ''} · Medición por horario real (${shiftCtx.shiftCount} turnos)`
+          : `🌙 Caja cerrada${shiftCtx.lastShiftClosedAt ? ` (${esc(shiftCtx.lastShiftClosedAt)})` : ''} · Mensajes fuera de turno no penalizan el score`)
+      : '⏱️ Sin turnos de caja registrados · Medición continua 24h';
+
     const disableControls = state.busy.runningAiAudit || state.busy.loadingAnalytics;
     const toolbar = `
       <div class="card crm-analytics-toolbar">
         <div>
           <h3 style="margin:0; font-size:1rem;">📈 Indicador de Respuestas & Eficiencia (CRM · WhatsApp · Instagram)</h3>
           <div style="font-size:0.78rem; color:var(--text-muted); margin-top:2px;">
-            Mide velocidad de respuesta humana, cumplimiento SLA, carga Bot vs Asesor y calidad conversacional con DeepSeek.
+            ${shiftBadge}
           </div>
         </div>
         <div class="crm-analytics-controls">
@@ -989,7 +996,7 @@
           <div class="card crm-kpi-card">
             <span class="crm-kpi-label">Pendientes & Conversión</span>
             <div class="crm-kpi-val" style="${(s.unansweredCount || 0) > 0 ? 'color:#ef4444;' : ''}">${s.unansweredCount || 0} <small style="font-size:0.75rem; font-weight:600; color:var(--text-muted);">sin resp.</small></div>
-            <span class="crm-kpi-sub"><strong>${s.convertedCount || 0}</strong> cierres / separe (${s.conversionPct || 0}%)</span>
+            <span class="crm-kpi-sub">${s.outOfHoursUnansweredCount > 0 ? `<strong>+${s.outOfHoursUnansweredCount}</strong> fuera de horario · ` : ''}<strong>${s.convertedCount || 0}</strong> cierres / separe (${s.conversionPct || 0}%)</span>
           </div>
         </div>
 
@@ -1084,8 +1091,8 @@
 
         <div class="card crm-analytics-card">
           <div class="crm-analytics-card-head" style="margin-bottom:0.55rem;">
-            <h4 style="margin:0;">⏳ Clientes esperando respuesta ahora (${s.unansweredCount || 0})</h4>
-            <span style="font-size:0.76rem; color:var(--text-muted);">Chats cuyo último mensaje es del cliente y aún no tienen respuesta humana</span>
+            <h4 style="margin:0;">⏳ Clientes esperando respuesta ahora (${(s.unansweredCount || 0) + (s.outOfHoursUnansweredCount || 0)})</h4>
+            <span style="font-size:0.76rem; color:var(--text-muted);">${shiftCtx?.active ? 'Separa los que esperan en turno vs los que llegaron con caja cerrada' : 'Chats cuyo último mensaje es del cliente y aún no tienen respuesta humana'}</span>
           </div>
           ${(data.unansweredThreads || []).length ? `
             <div class="crm-unanswered-list">
@@ -1095,7 +1102,10 @@
                     <div style="display:flex; align-items:center; gap:0.4rem; flex-wrap:wrap;">
                       <span>${t.channel === 'instagram' ? '📸 IG' : '💬 WA'}</span>
                       <strong>${esc(t.contactName || 'Cliente')}</strong>
-                      <span class="crm-score-pill ${t.waitingMs > 1800000 ? 'tier-low' : 'tier-mid'}" style="font-size:0.71rem;">Esperando ${fmtDuration(t.waitingMs)}</span>
+                      ${t.outOfHours
+                        ? `<span class="crm-score-pill" style="font-size:0.71rem; color:#93c5fd; border-color:rgba(147,197,253,0.45); background:rgba(59,130,246,0.12);">🌙 Fuera de horario (${fmtDuration(t.calendarWaitingMs)})</span>`
+                        : `<span class="crm-score-pill ${t.waitingMs > 1800000 ? 'tier-low' : 'tier-mid'}" style="font-size:0.71rem;">Esperando ${fmtDuration(t.waitingMs)}</span>`
+                      }
                     </div>
                     <div style="font-size:0.78rem; color:var(--text-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:2px;">
                       "${esc(t.lastText || '(adjunto)')}"
@@ -1104,7 +1114,7 @@
                   <button type="button" class="btn btn-secondary text-sm" onclick="NexusCrm.openFromPipeline('${esc(t.conversationId)}')">Abrir chat →</button>
                 </div>
               `).join('')}
-              ${(s.unansweredCount || 0) > (data.unansweredThreads || []).length ? `<div style="font-size:0.76rem; color:var(--text-muted); padding:0.25rem 0;">Mostrando los ${(data.unansweredThreads || []).length} hilos con mayor espera de ${s.unansweredCount}.</div>` : ''}
+              ${((s.unansweredCount || 0) + (s.outOfHoursUnansweredCount || 0)) > (data.unansweredThreads || []).length ? `<div style="font-size:0.76rem; color:var(--text-muted); padding:0.25rem 0;">Mostrando los ${(data.unansweredThreads || []).length} hilos con mayor espera de ${(s.unansweredCount || 0) + (s.outOfHoursUnansweredCount || 0)}.</div>` : ''}
             </div>
           ` : `<div style="font-size:0.84rem; color:#10b981; padding:0.35rem 0;">✅ Todos los chats activos tienen respuesta al día.</div>`}
         </div>
