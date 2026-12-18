@@ -899,7 +899,7 @@ h1, h2, h3, h4, .font-heading {
   pointer-events: none;
   z-index: 2;
   background: linear-gradient(
-    to bottom left,
+    to bottom right,
     transparent calc(50% - 0.75px),
     var(--border-color) calc(50% - 0.75px),
     var(--border-color) calc(50% + 0.75px),
