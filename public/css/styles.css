@@ -376,6 +376,22 @@ h1, h2, h3, h4, .font-heading {
   padding: 0.65rem 0 !important;
   width: 100% !important;
   border-radius: 12px;
+  position: relative;
+}
+
+.sidebar.collapsed #crm-nav-unread-badge {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  margin-left: 0 !important;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  font-size: 0.62rem;
+  line-height: 1;
+  border: 1.5px solid var(--bg-surface, #0f172a);
+  box-shadow: 0 2px 6px rgba(14, 165, 233, 0.45);
+  z-index: 2;
 }
 
 .sidebar.collapsed .nav-item.active::before {
@@ -464,7 +480,29 @@ h1, h2, h3, h4, .font-heading {
 }
 
 .nav-text {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+#crm-nav-unread-badge {
+  margin-left: auto;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #0ea5e9, #2563eb);
+  color: #ffffff;
+  font-size: 0.7rem;
+  font-weight: 800;
+  line-height: 1;
+  box-shadow: 0 2px 8px rgba(14, 165, 233, 0.35);
 }
 
 .nav-icon {
