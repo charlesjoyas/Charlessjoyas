@@ -14145,8 +14145,8 @@ class NexusApp {
     const isOpen = shift.status === 'Abierto';
     const titleText = isOpen ? 'En horario laboral' : 'Fuera del horario laboral';
     const subText = isOpen
-      ? `Caja abierta${shift.openedAt ? ` desde ${this.escapeHtml(shift.openedAt)}` : ''}. Los tiempos del CRM se están midiendo en turno.`
-      : 'La caja está cerrada. Los mensajes que entren ahora no penalizan el score.';
+      ? `La caja está abierta${shift.openedAt ? ` desde ${this.escapeHtml(shift.openedAt)}` : ''} — en horario laboral.`
+      : 'La caja está cerrada — fuera del horario laboral.';
 
     const pop = document.createElement('div');
     pop.id = 'work-hours-popover';
