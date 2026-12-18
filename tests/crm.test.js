@@ -1906,11 +1906,13 @@ test('buildCrmAnalyticsReport measures waits and unanswered status by real cash 
 
 test('CRM analytics HTTP endpoints evaluate quality with DeepSeek AI and persist lastAiAudit', async () => {
   let aiHits = 0;
+  let lastDeepSeekBody = null;
   const { app, state, crmService } = buildHarness({
     aiKey: 'sk-test-analytics-key',
-    fetchImpl: async (url) => {
+    fetchImpl: async (url, init) => {
       if (String(url).includes('api.deepseek.com')) {
         aiHits += 1;
+        lastDeepSeekBody = init?.body ? JSON.parse(init.body) : null;
         return {
           ok: true,
           status: 200,
@@ -1964,6 +1966,8 @@ test('CRM analytics HTTP endpoints evaluate quality with DeepSeek AI and persist
     assert.equal(resAi.status, 200);
     const analyticsAfter = await resAi.json();
     assert.equal(aiHits, 1);
+    assert.deepEqual(lastDeepSeekBody?.response_format, { type: 'json_object' });
+    assert.ok((lastDeepSeekBody?.max_tokens || 0) >= 1500);
     assert.equal(analyticsAfter.lastAiAudit.overallScore, 86);
     assert.equal(analyticsAfter.lastAiAudit.advisorReviews[0].name, 'Asesor Test');
     assert.equal(analyticsAfter.lastAiAudit.recommendations.length, 2);
