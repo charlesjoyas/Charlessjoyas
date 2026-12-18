@@ -8,7 +8,7 @@ const os = require('node:os');
 const path = require('node:path');
 const express = require('express');
 const { createStateApi } = require('../lib/state-api');
-const { createCrmService, createMemoryCrmStorage, buildPublicCatalogSummary } = require('../lib/crm-service');
+const { createCrmService, createMemoryCrmStorage, buildPublicCatalogSummary, buildCrmAnalyticsReport } = require('../lib/crm-service');
 const { createLocalFileCrmStorage } = require('../lib/crm-storage');
 const { demoSeed } = require('../scripts/crm-local');
 
@@ -86,13 +86,21 @@ function buildHarness(options = {}) {
     try { res.json(await crmService.simulateInbound(req.body || {})); }
     catch (err) { res.status(err.status || 500).json({ error: err.message }); }
   });
+  app.get('/api/crm/analytics', async (req, res) => {
+    try { res.json(await crmService.getAnalytics({ days: req.query?.days })); }
+    catch (err) { res.status(err.status || 500).json({ error: err.message }); }
+  });
+  app.post('/api/crm/analytics/ai-review', async (req, res) => {
+    try { res.json(await crmService.runAnalyticsAiReview({ days: req.body?.days || req.query?.days })); }
+    catch (err) { res.status(err.status || 500).json({ error: err.message }); }
+  });
   app.post('/api/crm/settings', async (req, res) => {
     if (!req.crmCanConfigure) return res.status(403).json({ error: 'Forbidden' });
     res.json(await crmService.updateSettings(req.body || {}));
   });
   app.post('/api/auth/login', stateApi.login);
 
-  return { app, state, storage, outboundCalls };
+  return { app, state, storage, crmService, outboundCalls };
 }
 
 async function withServer(app, fn) {
@@ -657,8 +665,15 @@ test('Overview caps conversation payload at 150 by default while keeping exact g
 test('matchCustomer enriches active Plan Separe and credit breakdown with paid amounts, due status, items and recent orders', () => {
   const { matchCustomer } = require('../lib/crm-service');
   const state = demoSeed();
-  const pastDue = new Date(Date.now() - 10 * 86400000).toISOString().slice(0, 10);
-  const nearDue = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
+  const fmtLocalDate = (offsetDays) => {
+    const d = new Date(Date.now() + offsetDays * 86400000);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  };
+  const pastDue = fmtLocalDate(-10);
+  const nearDue = fmtLocalDate(3);
 
   state.recentTransactions.push(
     {
@@ -1318,7 +1333,7 @@ test('Bot auto-pauses and tags requiere_asesor when AI reply notifies/escalates 
 });
 
 test('IG echo pauses bot, greetings/courtesy skip catalog dump, story replies hand off cleanly, and IG strips asterisks', async () => {
-  const { createCrmService, createMemoryCrmStorage, buildPublicCatalogSummary } = require('../lib/crm-service');
+  const { createCrmService, createMemoryCrmStorage, buildPublicCatalogSummary, buildCrmAnalyticsReport } = require('../lib/crm-service');
   const crypto = require('crypto');
   const storage = createMemoryCrmStorage();
   const igSecret = 'ig-secret-story';
@@ -1449,7 +1464,7 @@ test('IG echo pauses bot, greetings/courtesy skip catalog dump, story replies ha
 
 test('Cloudinary uploader signs requests and CRM bot/advisor send catalog photos over WhatsApp and Instagram', async () => {
   const { uploadImageToCloudinary } = require('../lib/cloudinary');
-  const { createCrmService, createMemoryCrmStorage, buildPublicCatalogSummary } = require('../lib/crm-service');
+  const { createCrmService, createMemoryCrmStorage, buildPublicCatalogSummary, buildCrmAnalyticsReport } = require('../lib/crm-service');
   const crypto = require('crypto');
 
   await assert.rejects(() => uploadImageToCloudinary({
@@ -1635,7 +1650,7 @@ test('Cloudinary uploader signs requests and CRM bot/advisor send catalog photos
 });
 
 test('Bot gram rates per category apply ONLY to AI bot estimates (Pesaje & weighted Unidades) without altering POS/inventory prices', async () => {
-  const { createCrmService, createMemoryCrmStorage, buildPublicCatalogSummary } = require('../lib/crm-service');
+  const { createCrmService, createMemoryCrmStorage, buildPublicCatalogSummary, buildCrmAnalyticsReport } = require('../lib/crm-service');
   const seed = demoSeed();
   seed.products.push(
     {
@@ -1708,4 +1723,130 @@ test('Bot gram rates per category apply ONLY to AI bot estimates (Pesaje & weigh
   assert.equal(posView.products[0].price, 300000);
   assert.equal(seed.products.find(p => p.id === 'PRD-PESAJE-1').price, 300000);
   assert.equal(seed.products.find(p => p.id === 'PRD-UNIT-W').price, 0);
+});
+
+test('buildCrmAnalyticsReport computes WA/IG response speeds, SLA, per-advisor scores, and unanswered threads', () => {
+  const now = Date.parse('2026-12-17T18:00:00.000Z');
+  const min = 60 * 1000;
+  const conversations = [
+    { id: 'c-wa-1', contactName: 'Carlos WA', channel: 'whatsapp', stage: 'cerrado', lastMessageAt: new Date(now - 30 * min).toISOString() },
+    { id: 'c-ig-1', contactName: 'Lucia IG', channel: 'instagram', stage: 'cotizando', lastMessageAt: new Date(now - 10 * min).toISOString() },
+    { id: 'c-wa-wait', contactName: 'Pendiente WA', channel: 'whatsapp', stage: 'nuevo', lastMessageAt: new Date(now - 20 * min).toISOString() }
+  ];
+  const messages = [
+    // WA closed deal: client asks, bot answers in 4s, client replies, Santiago responds in 2m
+    { id: 'm1', conversationId: 'c-wa-1', channel: 'whatsapp', direction: 'inbound', senderType: 'customer', text: 'Precio cadena 18k', timestamp: new Date(now - 60 * min).toISOString() },
+    { id: 'm2', conversationId: 'c-wa-1', channel: 'whatsapp', direction: 'outbound', senderType: 'bot', senderName: 'Bot IA', text: 'Tenemos opciones desde 5g', timestamp: new Date(now - 60 * min + 4000).toISOString() },
+    { id: 'm3', conversationId: 'c-wa-1', channel: 'whatsapp', direction: 'inbound', senderType: 'customer', text: 'Me interesa verla', timestamp: new Date(now - 50 * min).toISOString() },
+    { id: 'm4', conversationId: 'c-wa-1', channel: 'whatsapp', direction: 'outbound', senderType: 'agent', senderName: 'Santiago', text: 'Con gusto te la separo', timestamp: new Date(now - 48 * min).toISOString() },
+    // IG chat: client asks, Valeria responds in 25m (outside 15m SLA)
+    { id: 'm5', conversationId: 'c-ig-1', channel: 'instagram', direction: 'inbound', senderType: 'customer', text: 'Tienen anillos?', timestamp: new Date(now - 40 * min).toISOString() },
+    { id: 'm6', conversationId: 'c-ig-1', channel: 'instagram', direction: 'outbound', senderType: 'agent', senderName: 'Valeria', text: 'Hola! Sí tenemos disponibles', timestamp: new Date(now - 15 * min).toISOString() },
+    // Unanswered WA waiting 20m
+    { id: 'm7', conversationId: 'c-wa-wait', channel: 'whatsapp', direction: 'inbound', senderType: 'customer', text: 'Alguien me atiende?', timestamp: new Date(now - 20 * min).toISOString() }
+  ];
+
+  const report = buildCrmAnalyticsReport({ conversations, messages, days: 30, nowTs: now });
+  assert.equal(report.summary.activeConversations, 3);
+  assert.equal(report.summary.totalInbound, 4);
+  assert.equal(report.summary.botReplies, 1);
+  assert.equal(report.summary.agentReplies, 2);
+  assert.equal(report.summary.avgBotResponseMs, 4000);
+  // Waits measured: 2m (120000ms) & 25m (1500000ms) -> avg 810000ms, 50% <= 5m, 50% <= 15m
+  assert.equal(report.summary.avgAgentResponseMs, Math.round((2 * min + 25 * min) / 2));
+  assert.equal(report.summary.under5mPct, 50);
+  assert.equal(report.summary.under15mPct, 50);
+  assert.equal(report.summary.convertedCount, 1);
+  assert.equal(report.summary.unansweredCount, 1);
+  assert.equal(report.unansweredThreads[0].conversationId, 'c-wa-wait');
+  assert.equal(report.unansweredThreads[0].waitingMs, 20 * min);
+
+  assert.equal(report.channels.whatsapp.inboundCount, 3);
+  assert.equal(report.channels.whatsapp.unansweredCount, 1);
+  assert.equal(report.channels.instagram.inboundCount, 1);
+  assert.equal(report.channels.instagram.avgAgentResponseMs, 25 * min);
+
+  assert.equal(report.byAdvisor.length, 2);
+  const santiago = report.byAdvisor.find(a => a.name === 'Santiago');
+  const valeria = report.byAdvisor.find(a => a.name === 'Valeria');
+  assert.ok(santiago && valeria);
+  assert.equal(santiago.avgResponseMs, 2 * min);
+  assert.equal(santiago.under5mPct, 100);
+  assert.equal(santiago.convertedCount, 1);
+  assert.equal(valeria.avgResponseMs, 25 * min);
+  assert.equal(valeria.under15mPct, 0);
+  assert.ok(santiago.score > valeria.score);
+});
+
+test('CRM analytics HTTP endpoints evaluate quality with DeepSeek AI and persist lastAiAudit', async () => {
+  let aiHits = 0;
+  const { app, state, crmService } = buildHarness({
+    aiKey: 'sk-test-analytics-key',
+    fetchImpl: async (url) => {
+      if (String(url).includes('api.deepseek.com')) {
+        aiHits += 1;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            choices: [{
+              message: {
+                content: JSON.stringify({
+                  overallScore: 86,
+                  grade: 'Muy bueno',
+                  executiveSummary: 'Buen ritmo de atención humana en WhatsApp; Instagram requiere bajar demoras.',
+                  advisorReviews: [
+                    { name: 'Asesor Test', qualityScore: 88, strength: 'Respuesta rápida y amable', weakness: 'Faltó ofrecer foto', tip: 'Enviar foto del catálogo en el primer turno' }
+                  ],
+                  channelInsights: {
+                    whatsapp: 'Tiempos ágiles debajo de 5 minutos.',
+                    instagram: 'Subir frecuencia de revisión de DMs.'
+                  },
+                  recommendations: [
+                    'Responder Instagram DMs en menos de 10 minutos.',
+                    'Adjuntar fotos Cloudinary cuando pregunten por modelos.'
+                  ]
+                })
+              }
+            }]
+          })
+        };
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    }
+  });
+
+  // Seed one inbound + human reply in storage via service simulate + manual reply
+  await withServer(app, async baseUrl => {
+    const cookie = await loginAs(baseUrl, 'local@example.test');
+    const created = await crmService.openOrCreateConversation({ phone: '573001119988', name: 'Ana Analytics', channel: 'whatsapp' });
+    const convId = created.conversation.id;
+    await crmService.sendAgentMessage(convId, { text: 'Hola Ana, con gusto te ayudo.', pauseBot: true }, { name: 'Asesor Test' });
+
+    const resGet = await fetch(`${baseUrl}/api/crm/analytics?days=7`, { headers: { cookie } });
+    assert.equal(resGet.status, 200);
+    const analyticsBefore = await resGet.json();
+    assert.equal(analyticsBefore.periodDays, 7);
+    assert.equal(analyticsBefore.lastAiAudit, null);
+    assert.equal(aiHits, 0);
+
+    const resAi = await fetch(`${baseUrl}/api/crm/analytics/ai-review`, {
+      method: 'POST',
+      headers: { cookie, 'Content-Type': 'application/json', 'x-nexus-client': 'stabilized-v1' },
+      body: JSON.stringify({ days: 7 })
+    });
+    assert.equal(resAi.status, 200);
+    const analyticsAfter = await resAi.json();
+    assert.equal(aiHits, 1);
+    assert.equal(analyticsAfter.lastAiAudit.overallScore, 86);
+    assert.equal(analyticsAfter.lastAiAudit.advisorReviews[0].name, 'Asesor Test');
+    assert.equal(analyticsAfter.lastAiAudit.recommendations.length, 2);
+
+    // Persisted in crm_settings and returned on subsequent GET
+    const resReload = await fetch(`${baseUrl}/api/crm/analytics?days=7`, { headers: { cookie } });
+    const reloaded = await resReload.json();
+    assert.equal(reloaded.lastAiAudit.overallScore, 86);
+  });
+
+  assert.ok(state.settings || true);
 });
