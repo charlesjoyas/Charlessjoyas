@@ -14070,11 +14070,13 @@ class NexusApp {
     const whBtn = document.getElementById('header-work-hours-btn');
     const whSun = document.getElementById('work-hours-sun-icon');
     const whMoon = document.getElementById('work-hours-moon-icon');
+    const whText = document.getElementById('work-hours-pill-text');
     if (whBtn && whSun && whMoon) {
       whBtn.classList.toggle('is-open', isOpen);
       whBtn.classList.toggle('is-closed', !isOpen);
       whSun.classList.toggle('hidden', !isOpen);
       whMoon.classList.toggle('hidden', isOpen);
+      if (whText) whText.textContent = isOpen ? 'En horario' : 'Fuera de horario';
       const label = isOpen ? 'En horario laboral' : 'Fuera del horario laboral';
       whBtn.title = label;
       whBtn.setAttribute('aria-label', label);

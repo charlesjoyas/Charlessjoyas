@@ -798,39 +798,97 @@ h1, h2, h3, h4, .font-heading {
   display: none !important;
 }
 
-.work-hours-btn {
+.work-hours-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  height: 36px;
+  padding: 0 0.85rem;
+  border-radius: 999px;
+  font-size: 0.77rem;
+  font-weight: 700;
+  font-family: var(--font-body);
+  cursor: pointer;
   flex-shrink: 0;
   position: relative;
+  outline: none;
+  white-space: nowrap;
+  backdrop-filter: blur(12px) saturate(125%);
+  -webkit-backdrop-filter: blur(12px) saturate(125%);
+  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-.work-hours-btn.is-open .work-hours-sun {
-  color: #f59e0b;
-  filter: drop-shadow(0 0 6px rgba(245, 158, 11, 0.45));
+.work-hours-pill:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.16);
+}
+
+.work-hours-pill:focus-visible {
+  box-shadow: 0 0 0 2px var(--brand-glow);
+}
+
+.work-hours-pill.is-open {
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.38);
+  color: #b45309;
+}
+
+[data-theme="dark"] .work-hours-pill.is-open {
+  background: rgba(245, 158, 11, 0.15);
+  border-color: rgba(251, 191, 36, 0.35);
+  color: #fbbf24;
+}
+
+.work-hours-pill.is-closed {
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.34);
+  color: #0369a1;
+}
+
+[data-theme="dark"] .work-hours-pill.is-closed {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.32);
+  color: #7dd3fc;
+}
+
+.work-hours-pill.is-open .work-hours-sun {
+  filter: drop-shadow(0 0 5px rgba(245, 158, 11, 0.4));
   transition: transform 0.45s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
-.work-hours-btn.is-open:hover .work-hours-sun {
+.work-hours-pill.is-open:hover .work-hours-sun {
   transform: rotate(35deg) scale(1.08);
 }
 
-.work-hours-btn.is-closed .work-hours-moon {
-  color: #38bdf8;
-  filter: drop-shadow(0 0 6px rgba(56, 189, 248, 0.35));
+.work-hours-pill.is-closed .work-hours-moon {
+  filter: drop-shadow(0 0 5px rgba(56, 189, 248, 0.35));
   transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
-.work-hours-btn.is-closed:hover .work-hours-moon {
+.work-hours-pill.is-closed:hover .work-hours-moon {
   transform: rotate(-12deg) scale(1.08);
+}
+
+@media (max-width: 768px) {
+  .work-hours-pill {
+    width: 38px;
+    height: 38px;
+    padding: 0;
+    justify-content: center;
+  }
+  #work-hours-pill-text {
+    display: none;
+  }
 }
 
 @keyframes workHoursPop {
   0% { transform: scale(1); }
-  45% { transform: scale(1.16); }
+  45% { transform: scale(1.08); }
   100% { transform: scale(1); }
 }
 
-.work-hours-btn.is-popping {
-  animation: workHoursPop 0.34s cubic-bezier(0.34, 1.56, 0.64, 1);
+.work-hours-pill.is-popping {
+  animation: workHoursPop 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
 .work-hours-popover {
