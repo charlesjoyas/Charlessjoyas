@@ -2143,11 +2143,7 @@ class NexusApp {
       topPosBtn.style.display = canPOS ? 'inline-flex' : 'none';
     }
 
-    const aiFab = document.getElementById('nexus-ai-fab');
     const canAi = typeof this.canUseAiCopilot === 'function' ? this.canUseAiCopilot() : false;
-    if (aiFab) {
-      aiFab.style.display = canAi ? 'flex' : 'none';
-    }
     if (!canAi && typeof this.closeAiCopilotDrawer === 'function') {
       this.closeAiCopilotDrawer();
     }

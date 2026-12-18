@@ -53,11 +53,8 @@
     html[data-theme="dark"] { background: #0B0F19; color: #F8FAFC; }
     html.glass-booting #app,
     html.glass-booting #login-screen,
-    html.glass-booting #nexus-ai-fab,
     html.boot-unauth #app,
     html.auth-pending #app,
-    html.boot-unauth #nexus-ai-fab,
-    html.auth-pending #nexus-ai-fab,
     html.boot-unauth #ai-copilot-drawer,
     html.auth-pending #ai-copilot-drawer {
       display: none !important;
@@ -5887,12 +5884,6 @@
     <!-- ======================================================================
        NEXUS AI COPILOT (POWERED BY DEEPSEEK-V3)
        ====================================================================== -->
-  <!-- Floating Action Button (FAB) -->
-  <button type="button" class="nexus-ai-fab" id="nexus-ai-fab" onclick="app.toggleAiCopilotDrawer()" title="Abrir Asistente Ejecutivo Nexus AI (DeepSeek)">
-    <span class="nexus-ai-fab-icon">✨</span>
-    <span>Copilot IA</span>
-  </button>
-
   <!-- Backdrop -->
   <div class="nexus-ai-backdrop" id="nexus-ai-backdrop" onclick="app.closeAiCopilotDrawer()"></div>
 
@@ -6047,7 +6038,7 @@
   <script src="js/safety.js?v=137" defer></script>
   <script src="js/ledger.js?v=2" defer></script>
   <script src="js/reconciliation.js?v=1" defer></script>
-  <script src="js/app.js?v=145" defer></script>
+  <script src="js/app.js?v=146" defer></script>
   <script src="js/chain-lots.js?v=121" defer></script>
   <script src="js/scrap-gold.js?v=132" defer></script>
   <script src="js/push-notifications.js?v=1" defer></script>
