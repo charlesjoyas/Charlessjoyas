@@ -35,6 +35,7 @@
     pendingMedia: null,
     analytics: null,
     analyticsDays: 30,
+    analyticsReqSeq: 0,
     busy: { sending: false, simulating: false, drafting: false, savingSettings: false, creatingChat: false, loadingAnalytics: false, runningAiAudit: false }
   };
 
@@ -745,6 +746,10 @@
     `;
   }
 
+  function normKey(s) {
+    return String(s || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  }
+
   function renderBotRates(overview, settings) {
     const categories = Array.isArray(overview?.categories) ? overview.categories : [];
     const rates = settings?.botGramRates || {};
@@ -788,221 +793,6 @@
           </div>
         </div>
       </form>
-    `;
-  }
-
-  function renderChannelStatCard(label, icon, ch) {
-    const c = ch || {};
-    return `
-      <div class="card crm-analytics-card">
-        <div class="crm-analytics-card-head">
-          <div style="display:flex; align-items:center; gap:0.45rem;">
-            <span style="font-size:1.15rem;">${icon}</span>
-            <strong>${esc(label)}</strong>
-          </div>
-          <span class="crm-score-pill tier-${scoreTier(c.score)}">${Number.isFinite(c.score) ? `${c.score}/100` : '—'}</span>
-        </div>
-        <div class="crm-analytics-mini-grid">
-          <div><span>Chats activos</span><strong>${c.activeConversations || 0}</strong></div>
-          <div><span>Msj cliente</span><strong>${c.inboundCount || 0}</strong></div>
-          <div><span>Resp. Asesor</span><strong>${c.agentReplies || 0}</strong></div>
-          <div><span>Resp. Bot IA</span><strong>${c.botReplies || 0}</strong></div>
-          <div><span>Prom. Asesor</span><strong>${fmtDuration(c.avgAgentResponseMs)}</strong></div>
-          <div><span>Mediana Asesor</span><strong>${fmtDuration(c.medianAgentResponseMs)}</strong></div>
-          <div><span>≤ 15 min</span><strong>${c.under15mPct !== null && c.under15mPct !== undefined ? `${c.under15mPct}%` : '—'}</strong></div>
-          <div><span>Sin responder</span><strong style="${(c.unansweredCount || 0) > 0 ? 'color:var(--danger);' : ''}">${c.unansweredCount || 0}</strong></div>
-        </div>
-      </div>
-    `;
-  }
-
-  function renderAnalytics() {
-    const data = state.analytics;
-    const days = state.analyticsDays || 30;
-    const periodButtons = [
-      { d: 1, label: 'Hoy' },
-      { d: 7, label: '7 días' },
-      { d: 15, label: '15 días' },
-      { d: 30, label: '30 días' }
-    ];
-
-    const toolbar = `
-      <div class="card crm-analytics-toolbar">
-        <div>
-          <h3 style="margin:0; font-size:1rem;">📈 Indicador de Respuestas & Eficiencia (CRM · WhatsApp · Instagram)</h3>
-          <div style="font-size:0.78rem; color:var(--text-muted); margin-top:2px;">
-            Mide velocidad de respuesta humana, cumplimiento SLA, carga Bot vs Asesor y calidad conversacional con DeepSeek.
-          </div>
-        </div>
-        <div class="crm-analytics-controls">
-          <div class="crm-period-pills">
-            ${periodButtons.map(p => `<button type="button" class="crm-pill ${days === p.d ? 'active' : ''}" onclick="NexusCrm.setAnalyticsDays(${p.d})">${p.label}</button>`).join('')}
-          </div>
-          <button type="button" class="btn btn-primary text-sm" ${state.busy.runningAiAudit || state.busy.loadingAnalytics ? 'disabled' : ''} onclick="NexusCrm.runAnalyticsAiReview()">
-            ${state.busy.runningAiAudit ? '⏳ Analizando con IA...' : '✨ Evaluar calidad con IA'}
-          </button>
-        </div>
-      </div>
-    `;
-
-    if (state.busy.loadingAnalytics && !data) {
-      return `<div class="crm-analytics-wrap">${toolbar}<div class="card crm-empty">Calculando métricas de respuesta...</div></div>`;
-    }
-    if (!data) {
-      return `<div class="crm-analytics-wrap">${toolbar}<div class="card crm-empty">No se pudieron cargar los indicadores. <button type="button" class="btn btn-secondary text-sm" onclick="NexusCrm.loadAnalytics()">Reintentar</button></div></div>`;
-    }
-
-    const s = data.summary || {};
-    const audit = data.lastAiAudit || null;
-    const aiByName = new Map((audit?.advisorReviews || []).map(r => [String(r.name || '').trim().toLowerCase(), r]));
-
-    return `
-      <div class="crm-analytics-wrap">
-        ${toolbar}
-
-        <div class="crm-kpi-strip">
-          <div class="card crm-kpi-card">
-            <span class="crm-kpi-label">Score Operativo Global</span>
-            <div style="display:flex; align-items:baseline; gap:0.5rem; margin-top:0.2rem;">
-              <strong class="crm-kpi-val">${s.operationalScore ?? 0}</strong>
-              <span class="crm-score-pill tier-${scoreTier(s.operationalScore)}">/ 100</span>
-            </div>
-            <span class="crm-kpi-sub">${s.activeConversations || 0} chats activos · ${s.totalInbound || 0} mensajes cliente</span>
-          </div>
-
-          <div class="card crm-kpi-card">
-            <span class="crm-kpi-label">Velocidad Respuesta Asesor</span>
-            <div class="crm-kpi-val">${fmtDuration(s.avgAgentResponseMs)}</div>
-            <span class="crm-kpi-sub">Mediana: <strong>${fmtDuration(s.medianAgentResponseMs)}</strong> · Bot: ${fmtDuration(s.avgBotResponseMs)}</span>
-          </div>
-
-          <div class="card crm-kpi-card">
-            <span class="crm-kpi-label">Cumplimiento SLA Rápido</span>
-            <div class="crm-kpi-val">${s.under15mPct !== null && s.under15mPct !== undefined ? `${s.under15mPct}%` : '—'} <small style="font-size:0.75rem; font-weight:600;">≤ 15m</small></div>
-            <span class="crm-kpi-sub">≤ 5 min: <strong>${s.under5mPct !== null && s.under5mPct !== undefined ? `${s.under5mPct}%` : '—'}</strong> · Bot IA cubrió ${s.botSharePct || 0}%</span>
-          </div>
-
-          <div class="card crm-kpi-card">
-            <span class="crm-kpi-label">Pendientes & Conversión</span>
-            <div class="crm-kpi-val" style="${(s.unansweredCount || 0) > 0 ? 'color:var(--danger);' : ''}">${s.unansweredCount || 0} <small style="font-size:0.75rem; font-weight:600; color:var(--text-muted);">sin resp.</small></div>
-            <span class="crm-kpi-sub"><strong>${s.convertedCount || 0}</strong> cierres / separe (${s.conversionPct || 0}%)</span>
-          </div>
-        </div>
-
-        <div class="crm-analytics-2col">
-          ${renderChannelStatCard('WhatsApp Cloud', '💬', data.channels?.whatsapp)}
-          ${renderChannelStatCard('Instagram Direct', '📸', data.channels?.instagram)}
-        </div>
-
-        <div class="card crm-ai-box">
-          <div class="crm-analytics-card-head" style="margin-bottom:0.55rem;">
-            <div>
-              <h4 style="margin:0;">🤖 Diagnóstico Cualitativo & Recomendaciones (DeepSeek IA)</h4>
-              <span style="font-size:0.76rem; color:var(--text-muted);">
-                ${audit ? `Último análisis: ${esc(fmtDateTimeShort(audit.analyzedAt))} · Ventana ${audit.periodDays || days}d · Motor: ${esc(audit.model || 'deepseek-chat')}` : 'Evalúa tono, claridad comercial, seguimiento y tiempos reales con IA.'}
-              </span>
-            </div>
-            ${audit ? `<span class="crm-score-pill tier-${scoreTier(audit.overallScore)}">Calidad IA: ${audit.overallScore}/100 · ${esc(audit.grade || '')}</span>` : ''}
-          </div>
-          ${audit ? `
-            <p style="margin:0 0 0.7rem; font-size:0.86rem; line-height:1.45;">${esc(audit.executiveSummary || '')}</p>
-            <div class="crm-analytics-2col" style="margin-bottom:0.75rem;">
-              <div class="crm-ai-channel-note">
-                <strong>💬 WhatsApp:</strong>
-                <span>${esc(audit.channelInsights?.whatsapp || 'Sin observaciones.')}</span>
-              </div>
-              <div class="crm-ai-channel-note">
-                <strong>📸 Instagram:</strong>
-                <span>${esc(audit.channelInsights?.instagram || 'Sin observaciones.')}</span>
-              </div>
-            </div>
-            <div>
-              <strong style="font-size:0.82rem; display:block; margin-bottom:0.35rem;">🎯 Plan de mejora recomendado:</strong>
-              <ul class="crm-ai-reco-list">
-                ${(audit.recommendations || []).map(rec => `<li>${esc(rec)}</li>`).join('')}
-              </ul>
-            </div>
-          ` : `
-            <div style="font-size:0.83rem; color:var(--text-muted); padding:0.4rem 0;">
-              Aún no se ha ejecutado una auditoría con IA. Haz clic en <strong>✨ Evaluar calidad con IA</strong> para que DeepSeek lea muestras reales de chats de WhatsApp e Instagram, evalúe a cada trabajador y genere recomendaciones concretas.
-            </div>
-          `}
-        </div>
-
-        <div class="card crm-analytics-card">
-          <div class="crm-analytics-card-head" style="margin-bottom:0.6rem;">
-            <h4 style="margin:0;">👥 Desempeño por Trabajador / Asesor (${(data.byAdvisor || []).length})</h4>
-            <span style="font-size:0.76rem; color:var(--text-muted);">Score = 60% rapidez · 25% SLA ≤15m · 15% conversión</span>
-          </div>
-          ${(data.byAdvisor || []).length ? `
-            <div class="crm-advisor-grid">
-              ${(data.byAdvisor || []).map(a => {
-                const ai = aiByName.get(String(a.name || '').trim().toLowerCase());
-                return `
-                  <div class="crm-advisor-card">
-                    <div class="crm-analytics-card-head">
-                      <div>
-                        <strong style="font-size:0.94rem;">👤 ${esc(a.name)}</strong>
-                        <div style="font-size:0.74rem; color:var(--text-muted);">
-                          ${a.conversationsHandled} chats · ${a.repliesCount} resp. (💬 ${a.whatsappReplies} · 📸 ${a.instagramReplies}) · ${a.convertedCount} cierres
-                        </div>
-                      </div>
-                      <span class="crm-score-pill tier-${scoreTier(a.score)}">${a.score}/100</span>
-                    </div>
-                    <div class="crm-analytics-mini-grid" style="margin-top:0.55rem;">
-                      <div><span>Promedio</span><strong>${fmtDuration(a.avgResponseMs)}</strong></div>
-                      <div><span>Mediana</span><strong>${fmtDuration(a.medianResponseMs)}</strong></div>
-                      <div><span>Más rápida</span><strong>${fmtDuration(a.fastestResponseMs)}</strong></div>
-                      <div><span>Más lenta</span><strong>${fmtDuration(a.slowestResponseMs)}</strong></div>
-                      <div><span>≤ 5 min</span><strong>${a.under5mPct !== null && a.under5mPct !== undefined ? `${a.under5mPct}%` : '—'}</strong></div>
-                      <div><span>≤ 15 min</span><strong>${a.under15mPct !== null && a.under15mPct !== undefined ? `${a.under15mPct}%` : '—'}</strong></div>
-                    </div>
-                    ${ai ? `
-                      <div class="crm-advisor-ai">
-                        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.25rem;">
-                          <strong style="font-size:0.77rem;">✨ Evaluación IA</strong>
-                          <span class="crm-score-pill tier-${scoreTier(ai.qualityScore)}" style="font-size:0.72rem; padding:1px 7px;">${ai.qualityScore}/100</span>
-                        </div>
-                        <div style="font-size:0.77rem; line-height:1.38;">
-                          <div>✅ <strong>Bien:</strong> ${esc(ai.strength)}</div>
-                          <div>⚠️ <strong>Mejorar:</strong> ${esc(ai.weakness)}</div>
-                          <div>💡 <strong>Tip:</strong> ${esc(ai.tip)}</div>
-                        </div>
-                      </div>
-                    ` : ''}
-                  </div>
-                `;
-              }).join('')}
-            </div>
-          ` : `<div class="crm-empty" style="padding:1rem;">Sin respuestas humanas registradas en los últimos ${days} días.</div>`}
-        </div>
-
-        <div class="card crm-analytics-card">
-          <div class="crm-analytics-card-head" style="margin-bottom:0.55rem;">
-            <h4 style="margin:0;">⏳ Clientes esperando respuesta ahora (${(data.unansweredThreads || []).length})</h4>
-            <span style="font-size:0.76rem; color:var(--text-muted);">Chats cuyo último mensaje es del cliente y aún no tienen respuesta humana</span>
-          </div>
-          ${(data.unansweredThreads || []).length ? `
-            <div class="crm-unanswered-list">
-              ${(data.unansweredThreads || []).map(t => `
-                <div class="crm-unanswered-row">
-                  <div style="min-width:0;">
-                    <div style="display:flex; align-items:center; gap:0.4rem; flex-wrap:wrap;">
-                      <span>${t.channel === 'instagram' ? '📸 IG' : '💬 WA'}</span>
-                      <strong>${esc(t.contactName || 'Cliente')}</strong>
-                      <span class="crm-score-pill ${t.waitingMs > 1800000 ? 'tier-low' : 'tier-mid'}" style="font-size:0.71rem;">Esperando ${fmtDuration(t.waitingMs)}</span>
-                    </div>
-                    <div style="font-size:0.78rem; color:var(--text-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:2px;">
-                      "${esc(t.lastText || '(adjunto)')}"
-                    </div>
-                  </div>
-                  <button type="button" class="btn btn-secondary text-sm" onclick="NexusCrm.openFromPipeline('${esc(t.conversationId)}')">Abrir chat →</button>
-                </div>
-              `).join('')}
-            </div>
-          ` : `<div style="font-size:0.84rem; color:var(--success); padding:0.35rem 0;">✅ Todos los chats activos tienen respuesta al día.</div>`}
-        </div>
-      </div>
     `;
   }
 
@@ -1123,7 +913,7 @@
           <div><span>Prom. Asesor</span><strong>${fmtDuration(c.avgAgentResponseMs)}</strong></div>
           <div><span>Mediana Asesor</span><strong>${fmtDuration(c.medianAgentResponseMs)}</strong></div>
           <div><span>≤ 15 min</span><strong>${c.under15mPct !== null && c.under15mPct !== undefined ? `${c.under15mPct}%` : '—'}</strong></div>
-          <div><span>Sin responder</span><strong style="${(c.unansweredCount || 0) > 0 ? 'color:var(--danger);' : ''}">${c.unansweredCount || 0}</strong></div>
+          <div><span>Sin responder</span><strong style="${(c.unansweredCount || 0) > 0 ? 'color:#ef4444;' : ''}">${c.unansweredCount || 0}</strong></div>
         </div>
       </div>
     `;
@@ -1133,12 +923,13 @@
     const data = state.analytics;
     const days = state.analyticsDays || 30;
     const periodButtons = [
-      { d: 1, label: 'Hoy' },
+      { d: 1, label: 'Hoy (24h)' },
       { d: 7, label: '7 días' },
       { d: 15, label: '15 días' },
       { d: 30, label: '30 días' }
     ];
 
+    const disableControls = state.busy.runningAiAudit || state.busy.loadingAnalytics;
     const toolbar = `
       <div class="card crm-analytics-toolbar">
         <div>
@@ -1149,9 +940,9 @@
         </div>
         <div class="crm-analytics-controls">
           <div class="crm-period-pills">
-            ${periodButtons.map(p => `<button type="button" class="crm-pill ${days === p.d ? 'active' : ''}" onclick="NexusCrm.setAnalyticsDays(${p.d})">${p.label}</button>`).join('')}
+            ${periodButtons.map(p => `<button type="button" class="crm-pill ${days === p.d ? 'active' : ''}" ${disableControls ? 'disabled' : ''} onclick="NexusCrm.setAnalyticsDays(${p.d})">${p.label}</button>`).join('')}
           </div>
-          <button type="button" class="btn btn-primary text-sm" ${state.busy.runningAiAudit || state.busy.loadingAnalytics ? 'disabled' : ''} onclick="NexusCrm.runAnalyticsAiReview()">
+          <button type="button" class="btn btn-primary text-sm" ${disableControls ? 'disabled' : ''} onclick="NexusCrm.runAnalyticsAiReview()">
             ${state.busy.runningAiAudit ? '⏳ Analizando con IA...' : '✨ Evaluar calidad con IA'}
           </button>
         </div>
@@ -1167,7 +958,7 @@
 
     const s = data.summary || {};
     const audit = data.lastAiAudit || null;
-    const aiByName = new Map((audit?.advisorReviews || []).map(r => [String(r.name || '').trim().toLowerCase(), r]));
+    const aiByName = new Map((audit?.advisorReviews || []).map(r => [normKey(r.name), r]));
 
     return `
       <div class="crm-analytics-wrap">
@@ -1197,7 +988,7 @@
 
           <div class="card crm-kpi-card">
             <span class="crm-kpi-label">Pendientes & Conversión</span>
-            <div class="crm-kpi-val" style="${(s.unansweredCount || 0) > 0 ? 'color:var(--danger);' : ''}">${s.unansweredCount || 0} <small style="font-size:0.75rem; font-weight:600; color:var(--text-muted);">sin resp.</small></div>
+            <div class="crm-kpi-val" style="${(s.unansweredCount || 0) > 0 ? 'color:#ef4444;' : ''}">${s.unansweredCount || 0} <small style="font-size:0.75rem; font-weight:600; color:var(--text-muted);">sin resp.</small></div>
             <span class="crm-kpi-sub"><strong>${s.convertedCount || 0}</strong> cierres / separe (${s.conversionPct || 0}%)</span>
           </div>
         </div>
@@ -1217,6 +1008,7 @@
             </div>
             ${audit ? `<span class="crm-score-pill tier-${scoreTier(audit.overallScore)}">Calidad IA: ${audit.overallScore}/100 · ${esc(audit.grade || '')}</span>` : ''}
           </div>
+          ${audit?.fallbackReason ? `<div style="font-size:0.76rem; color:#f59e0b; margin-bottom:0.5rem;">⚠️ Diagnóstico generado por métricas base (${esc(audit.fallbackReason)}).</div>` : ''}
           ${audit ? `
             <p style="margin:0 0 0.7rem; font-size:0.86rem; line-height:1.45;">${esc(audit.executiveSummary || '')}</p>
             <div class="crm-analytics-2col" style="margin-bottom:0.75rem;">
@@ -1245,12 +1037,12 @@
         <div class="card crm-analytics-card">
           <div class="crm-analytics-card-head" style="margin-bottom:0.6rem;">
             <h4 style="margin:0;">👥 Desempeño por Trabajador / Asesor (${(data.byAdvisor || []).length})</h4>
-            <span style="font-size:0.76rem; color:var(--text-muted);">Score = 60% rapidez · 25% SLA ≤15m · 15% conversión</span>
+            <span style="font-size:0.76rem; color:var(--text-muted);">Score = 45% rapidez · 25% SLA ≤15m · 20% atención · 10% cierre</span>
           </div>
           ${(data.byAdvisor || []).length ? `
             <div class="crm-advisor-grid">
               ${(data.byAdvisor || []).map(a => {
-                const ai = aiByName.get(String(a.name || '').trim().toLowerCase());
+                const ai = aiByName.get(normKey(a.name));
                 return `
                   <div class="crm-advisor-card">
                     <div class="crm-analytics-card-head">
@@ -1292,7 +1084,7 @@
 
         <div class="card crm-analytics-card">
           <div class="crm-analytics-card-head" style="margin-bottom:0.55rem;">
-            <h4 style="margin:0;">⏳ Clientes esperando respuesta ahora (${(data.unansweredThreads || []).length})</h4>
+            <h4 style="margin:0;">⏳ Clientes esperando respuesta ahora (${s.unansweredCount || 0})</h4>
             <span style="font-size:0.76rem; color:var(--text-muted);">Chats cuyo último mensaje es del cliente y aún no tienen respuesta humana</span>
           </div>
           ${(data.unansweredThreads || []).length ? `
@@ -1312,8 +1104,9 @@
                   <button type="button" class="btn btn-secondary text-sm" onclick="NexusCrm.openFromPipeline('${esc(t.conversationId)}')">Abrir chat →</button>
                 </div>
               `).join('')}
+              ${(s.unansweredCount || 0) > (data.unansweredThreads || []).length ? `<div style="font-size:0.76rem; color:var(--text-muted); padding:0.25rem 0;">Mostrando los ${(data.unansweredThreads || []).length} hilos con mayor espera de ${s.unansweredCount}.</div>` : ''}
             </div>
-          ` : `<div style="font-size:0.84rem; color:var(--success); padding:0.35rem 0;">✅ Todos los chats activos tienen respuesta al día.</div>`}
+          ` : `<div style="font-size:0.84rem; color:#10b981; padding:0.35rem 0;">✅ Todos los chats activos tienen respuesta al día.</div>`}
         </div>
       </div>
     `;
@@ -1388,6 +1181,7 @@
       state.subTab = 'inbox';
       state.analytics = null;
       state.analyticsDays = 30;
+      state.analyticsReqSeq = 0;
       state.busy = { sending: false, simulating: false, drafting: false, savingSettings: false, creatingChat: false, loadingAnalytics: false, runningAiAudit: false };
       syncNavBadge(0);
       if (typeof document !== 'undefined') {
@@ -1452,37 +1246,53 @@
       captureActiveDrafts();
       state.subTab = tab;
       render();
-      if (tab === 'analytics' && !state.analytics && !state.busy.loadingAnalytics) {
-        this.loadAnalytics(state.analyticsDays);
+      if (tab === 'analytics') {
+        this.loadAnalytics(state.analyticsDays, { silent: Boolean(state.analytics) });
       }
     },
-    async loadAnalytics(days = state.analyticsDays || 30) {
+    async loadAnalytics(days = state.analyticsDays || 30, { silent = false } = {}) {
       const targetDays = Number(days) || 30;
+      const reqSeq = ++state.analyticsReqSeq;
       state.analyticsDays = targetDays;
-      state.busy.loadingAnalytics = true;
-      if (state.subTab === 'analytics') render();
-      try {
-        state.analytics = await api(`/api/crm/analytics?days=${encodeURIComponent(targetDays)}`);
-      } catch (err) {
-        state.app?.showToast(err.message, 'danger');
-      } finally {
-        state.busy.loadingAnalytics = false;
+      if (!silent) {
+        state.busy.loadingAnalytics = true;
         if (state.subTab === 'analytics') render();
+      }
+      try {
+        const res = await api(`/api/crm/analytics?days=${encodeURIComponent(targetDays)}`);
+        if (reqSeq !== state.analyticsReqSeq) return;
+        state.analytics = res;
+      } catch (err) {
+        if (reqSeq === state.analyticsReqSeq && !silent) {
+          state.app?.showToast(err.message, 'danger');
+        }
+      } finally {
+        if (reqSeq === state.analyticsReqSeq && !silent) {
+          state.busy.loadingAnalytics = false;
+        }
+        if (reqSeq === state.analyticsReqSeq && state.subTab === 'analytics') render();
       }
     },
     setAnalyticsDays(days) {
+      if (state.busy.runningAiAudit) return;
       this.loadAnalytics(days);
     },
     async runAnalyticsAiReview() {
       if (state.busy.runningAiAudit) return;
       state.busy.runningAiAudit = true;
+      const reqSeq = ++state.analyticsReqSeq;
       if (state.subTab === 'analytics') render();
       try {
-        state.analytics = await api('/api/crm/analytics/ai-review', {
+        const res = await api('/api/crm/analytics/ai-review', {
           method: 'POST',
           body: JSON.stringify({ days: state.analyticsDays || 30 })
         });
-        state.app?.showToast('Evaluación de calidad con DeepSeek IA completada', 'success');
+        if (reqSeq === state.analyticsReqSeq) state.analytics = res;
+        if (res?.lastAiAudit?.fallbackReason) {
+          state.app?.showToast(`Evaluación por métricas base (${res.lastAiAudit.fallbackReason})`, 'warning');
+        } else {
+          state.app?.showToast('Evaluación de calidad con DeepSeek IA completada', 'success');
+        }
       } catch (err) {
         state.app?.showToast(err.message, 'danger');
       } finally {

@@ -1734,24 +1734,29 @@ test('buildCrmAnalyticsReport computes WA/IG response speeds, SLA, per-advisor s
     { id: 'c-wa-wait', contactName: 'Pendiente WA', channel: 'whatsapp', stage: 'nuevo', lastMessageAt: new Date(now - 20 * min).toISOString() }
   ];
   const messages = [
-    // WA closed deal: client asks, bot answers in 4s, client replies, Santiago responds in 2m
+    // WA closed deal: client asks, bot answers + sends catalog photo (companion photo must not inflate botReplies), client replies, Santiago responds in 2m
     { id: 'm1', conversationId: 'c-wa-1', channel: 'whatsapp', direction: 'inbound', senderType: 'customer', text: 'Precio cadena 18k', timestamp: new Date(now - 60 * min).toISOString() },
     { id: 'm2', conversationId: 'c-wa-1', channel: 'whatsapp', direction: 'outbound', senderType: 'bot', senderName: 'Bot IA', text: 'Tenemos opciones desde 5g', timestamp: new Date(now - 60 * min + 4000).toISOString() },
+    { id: 'm2b', conversationId: 'c-wa-1', channel: 'whatsapp', direction: 'outbound', senderType: 'bot', senderName: 'Bot IA', text: '📷 [Foto de catálogo enviada]', timestamp: new Date(now - 60 * min + 4500).toISOString() },
     { id: 'm3', conversationId: 'c-wa-1', channel: 'whatsapp', direction: 'inbound', senderType: 'customer', text: 'Me interesa verla', timestamp: new Date(now - 50 * min).toISOString() },
     { id: 'm4', conversationId: 'c-wa-1', channel: 'whatsapp', direction: 'outbound', senderType: 'agent', senderName: 'Santiago', text: 'Con gusto te la separo', timestamp: new Date(now - 48 * min).toISOString() },
     // IG chat: client asks, Valeria responds in 25m (outside 15m SLA)
     { id: 'm5', conversationId: 'c-ig-1', channel: 'instagram', direction: 'inbound', senderType: 'customer', text: 'Tienen anillos?', timestamp: new Date(now - 40 * min).toISOString() },
     { id: 'm6', conversationId: 'c-ig-1', channel: 'instagram', direction: 'outbound', senderType: 'agent', senderName: 'Valeria', text: 'Hola! Sí tenemos disponibles', timestamp: new Date(now - 15 * min).toISOString() },
-    // Unanswered WA waiting 20m
-    { id: 'm7', conversationId: 'c-wa-wait', channel: 'whatsapp', direction: 'inbound', senderType: 'customer', text: 'Alguien me atiende?', timestamp: new Date(now - 20 * min).toISOString() }
+    // Bot handoff + client follow-up waiting 20m -> preserves earliest humanWaitSince (20m, not 10m)
+    { id: 'm7', conversationId: 'c-wa-wait', channel: 'whatsapp', direction: 'inbound', senderType: 'customer', text: 'Quiero hablar con un asesor', timestamp: new Date(now - 20 * min).toISOString() },
+    { id: 'm8', conversationId: 'c-wa-wait', channel: 'whatsapp', direction: 'outbound', senderType: 'bot', senderName: 'Bot IA', text: 'Ya notificamos a un asesor para atenderte.', timestamp: new Date(now - 20 * min + 2000).toISOString() },
+    { id: 'm9', conversationId: 'c-wa-wait', channel: 'whatsapp', direction: 'inbound', senderType: 'customer', text: 'Sigo esperando', timestamp: new Date(now - 10 * min).toISOString() },
+    // Proactive outbound by Camila (no measured inbound wait) -> must expose null wait/SLA instead of 0ms/45 speed pts
+    { id: 'm10', conversationId: 'c-proactive', channel: 'whatsapp', direction: 'outbound', senderType: 'agent', senderName: 'Camila', text: 'Hola, tenemos nueva colección', timestamp: new Date(now - 5 * min).toISOString() }
   ];
 
-  const report = buildCrmAnalyticsReport({ conversations, messages, days: 30, nowTs: now });
-  assert.equal(report.summary.activeConversations, 3);
-  assert.equal(report.summary.totalInbound, 4);
-  assert.equal(report.summary.botReplies, 1);
-  assert.equal(report.summary.agentReplies, 2);
-  assert.equal(report.summary.avgBotResponseMs, 4000);
+  const report = buildCrmAnalyticsReport({ conversations: [...conversations, { id: 'c-proactive', contactName: 'Proactivo', channel: 'whatsapp', stage: 'nuevo' }], messages, days: 30, nowTs: now });
+  assert.equal(report.summary.activeConversations, 4);
+  assert.equal(report.summary.totalInbound, 5);
+  assert.equal(report.summary.botReplies, 2);
+  assert.equal(report.summary.agentReplies, 3);
+  assert.equal(report.summary.avgBotResponseMs, 3000);
   // Waits measured: 2m (120000ms) & 25m (1500000ms) -> avg 810000ms, 50% <= 5m, 50% <= 15m
   assert.equal(report.summary.avgAgentResponseMs, Math.round((2 * min + 25 * min) / 2));
   assert.equal(report.summary.under5mPct, 50);
@@ -1761,21 +1766,26 @@ test('buildCrmAnalyticsReport computes WA/IG response speeds, SLA, per-advisor s
   assert.equal(report.unansweredThreads[0].conversationId, 'c-wa-wait');
   assert.equal(report.unansweredThreads[0].waitingMs, 20 * min);
 
-  assert.equal(report.channels.whatsapp.inboundCount, 3);
+  assert.equal(report.channels.whatsapp.inboundCount, 4);
   assert.equal(report.channels.whatsapp.unansweredCount, 1);
   assert.equal(report.channels.instagram.inboundCount, 1);
   assert.equal(report.channels.instagram.avgAgentResponseMs, 25 * min);
 
-  assert.equal(report.byAdvisor.length, 2);
+  assert.equal(report.byAdvisor.length, 3);
   const santiago = report.byAdvisor.find(a => a.name === 'Santiago');
   const valeria = report.byAdvisor.find(a => a.name === 'Valeria');
-  assert.ok(santiago && valeria);
+  const camila = report.byAdvisor.find(a => a.name === 'Camila');
+  assert.ok(santiago && valeria && camila);
   assert.equal(santiago.avgResponseMs, 2 * min);
   assert.equal(santiago.under5mPct, 100);
   assert.equal(santiago.convertedCount, 1);
   assert.equal(valeria.avgResponseMs, 25 * min);
   assert.equal(valeria.under15mPct, 0);
+  assert.equal(camila.measuredWaitsCount, 0);
+  assert.equal(camila.avgResponseMs, null);
+  assert.equal(camila.under15mPct, null);
   assert.ok(santiago.score > valeria.score);
+  assert.ok(santiago.score > camila.score);
 });
 
 test('CRM analytics HTTP endpoints evaluate quality with DeepSeek AI and persist lastAiAudit', async () => {
