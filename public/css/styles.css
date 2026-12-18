@@ -453,14 +453,18 @@ h1, h2, h3, h4, .font-heading {
   border-radius: var(--radius-md);
   font-size: 0.88rem;
   font-weight: 500;
-  transition: background 0.16s ease, color 0.16s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease, transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
   cursor: pointer;
   position: relative;
   user-select: none;
 }
 
 .nav-text {
-  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.nav-icon {
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), color 0.2s ease;
 }
 
 .nav-item:hover {
@@ -469,7 +473,11 @@ h1, h2, h3, h4, .font-heading {
 }
 
 .nav-item:hover .nav-text {
-  transform: translateX(3px);
+  transform: translateX(5px);
+}
+
+.nav-item:hover .nav-icon {
+  transform: scale(1.1);
 }
 
 .nav-item.active {
@@ -521,7 +529,7 @@ h1, h2, h3, h4, .font-heading {
 }
 
 @keyframes nexusSubmenuOpen {
-  from { opacity: 0; transform: translateY(-4px); }
+  from { opacity: 0; transform: translateY(-10px); }
   to { opacity: 1; transform: translateY(0); }
 }
 
@@ -544,7 +552,7 @@ h1, h2, h3, h4, .font-heading {
   flex-direction: column !important;
   align-items: stretch !important;
   gap: 0.35rem !important;
-  animation: nexusSubmenuOpen 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: nexusSubmenuOpen 0.26s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .sub-nav-item {
@@ -559,7 +567,7 @@ h1, h2, h3, h4, .font-heading {
   border-radius: 8px !important;
   text-decoration: none !important;
   cursor: pointer !important;
-  transition: background 0.15s ease, color 0.15s ease, transform 0.16s cubic-bezier(0.22, 1, 0.36, 1) !important;
+  transition: background 0.16s ease, color 0.16s ease, transform 0.2s cubic-bezier(0.16, 1, 0.3, 1) !important;
   white-space: nowrap !important;
   width: 100% !important;
   box-sizing: border-box !important;
@@ -568,7 +576,7 @@ h1, h2, h3, h4, .font-heading {
 .sub-nav-item:hover {
   color: #FFFFFF !important;
   background: rgba(255, 255, 255, 0.08) !important;
-  transform: translateX(3px);
+  transform: translateX(5px);
 }
 
 .sub-nav-item.active {
@@ -991,7 +999,7 @@ h1, h2, h3, h4, .font-heading {
 }
 
 .btn:active:not(:disabled) {
-  transform: scale(0.982) !important;
+  transform: scale(0.96) !important;
 }
 
 .btn-primary {
@@ -1239,7 +1247,7 @@ button.subnav-tab.active,
 
 .view-container.active {
   display: block;
-  animation: nexusViewEnter 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: nexusViewEnter 0.32s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .sub-view-pane {
@@ -1248,36 +1256,36 @@ button.subnav-tab.active,
 
 .sub-view-pane.active {
   display: block;
-  animation: nexusViewEnter 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: nexusViewEnter 0.3s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 @keyframes nexusViewEnter {
-  from { opacity: 0; transform: translateY(7px); }
-  to { opacity: 1; transform: translateY(0); }
+  from { opacity: 0; transform: translateY(16px) scale(0.992); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
 @keyframes nexusKpiIn {
-  from { opacity: 0; transform: translateY(8px); }
-  to { opacity: 1; transform: translateY(0); }
+  from { opacity: 0; transform: translateY(16px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
 .view-container.active .kpi-grid > .kpi-card,
 .view-container.active .dashboard-kpi-grid > .kpi-card,
 .sub-view-pane.active .kpi-grid > .kpi-card {
-  animation: nexusKpiIn 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: nexusKpiIn 0.36s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .view-container.active .kpi-grid > .kpi-card:nth-child(2),
 .view-container.active .dashboard-kpi-grid > .kpi-card:nth-child(2),
-.sub-view-pane.active .kpi-grid > .kpi-card:nth-child(2) { animation-delay: 35ms; }
+.sub-view-pane.active .kpi-grid > .kpi-card:nth-child(2) { animation-delay: 45ms; }
 .view-container.active .kpi-grid > .kpi-card:nth-child(3),
 .view-container.active .dashboard-kpi-grid > .kpi-card:nth-child(3),
-.sub-view-pane.active .kpi-grid > .kpi-card:nth-child(3) { animation-delay: 70ms; }
+.sub-view-pane.active .kpi-grid > .kpi-card:nth-child(3) { animation-delay: 90ms; }
 .view-container.active .kpi-grid > .kpi-card:nth-child(4),
 .view-container.active .dashboard-kpi-grid > .kpi-card:nth-child(4),
-.sub-view-pane.active .kpi-grid > .kpi-card:nth-child(4) { animation-delay: 105ms; }
-.view-container.active .dashboard-kpi-grid > .kpi-card:nth-child(5) { animation-delay: 140ms; }
-.view-container.active .dashboard-kpi-grid > .kpi-card:nth-child(6) { animation-delay: 175ms; }
+.sub-view-pane.active .kpi-grid > .kpi-card:nth-child(4) { animation-delay: 135ms; }
+.view-container.active .dashboard-kpi-grid > .kpi-card:nth-child(5) { animation-delay: 180ms; }
+.view-container.active .dashboard-kpi-grid > .kpi-card:nth-child(6) { animation-delay: 225ms; }
 
 @keyframes fadeIn {
   from { opacity: 0; }
@@ -2178,7 +2186,7 @@ select.form-control, select.form-select {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transition: opacity 0.2s cubic-bezier(0.4, 0, 0.2, 1), visibility 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: opacity 0.24s cubic-bezier(0.16, 1, 0.3, 1), visibility 0.24s cubic-bezier(0.16, 1, 0.3, 1);
   padding: 1rem;
   overflow-y: auto;
 }
@@ -2201,8 +2209,8 @@ select.form-control, select.form-select {
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  transform: scale(0.96) translateY(8px);
-  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  transform: scale(0.94) translateY(14px);
+  transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1);
   margin: auto;
 }
 
