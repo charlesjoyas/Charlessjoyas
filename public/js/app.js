@@ -1699,6 +1699,7 @@ class NexusApp {
   async handleFormLogin() {
     if (this._loggingIn) return;
     this._loggingIn = true;
+    this._loginSplashStart = Date.now();
     const root = document.documentElement;
     root.classList.remove('boot-leaving');
     root.classList.add('auth-pending');
@@ -1709,6 +1710,7 @@ class NexusApp {
       await this.loginUser(result.user);
       const pwd=document.getElementById('login-password'); if(pwd) pwd.value='';
     } catch (error) {
+      this._loginSplashStart = 0;
       root.classList.remove('auth-pending', 'boot-leaving');
       this.currentUser=null;
       this.showToast(error.message, 'danger');
@@ -1725,6 +1727,13 @@ class NexusApp {
     this.currentUser = this.data.users.find(u => u.id === user.id);
     if (!this.currentUser) throw new Error('La cuenta no está disponible.');
     this.writeBrowserStorage('nexus_pos_user', JSON.stringify(this.currentUser));
+    if (this._loginSplashStart) {
+      const elapsed = Date.now() - this._loginSplashStart;
+      this._loginSplashStart = 0;
+      if (elapsed < 750) {
+        await new Promise(resolve => setTimeout(resolve, 750 - elapsed));
+      }
+    }
     document.documentElement.classList.remove('boot-unauth');
     this._finishBootSplash();
     document.body.classList.remove('not-authenticated');

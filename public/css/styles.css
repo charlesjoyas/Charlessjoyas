@@ -859,10 +859,11 @@ h1, h2, h3, h4, .font-heading {
 }
 
 .capsule-cash-seg {
-  padding: 0 0.75rem 0 0.85rem;
+  padding: 0 1.25rem 0 0.85rem;
   color: var(--emerald-text);
   min-width: 0;
   flex: 1 1 auto;
+  clip-path: polygon(0 0, 100% 0, calc(100% - 14px) 100%, 0 100%);
 }
 
 .header-status-capsule.is-open .capsule-cash-seg {
@@ -891,11 +892,19 @@ h1, h2, h3, h4, .font-heading {
 }
 
 .capsule-divider {
-  width: 1px;
+  width: 14px;
   align-self: stretch;
-  margin: 6px 0;
-  background: var(--border-color);
+  margin: 0 0 0 -14px;
   flex-shrink: 0;
+  pointer-events: none;
+  z-index: 2;
+  background: linear-gradient(
+    to bottom left,
+    transparent calc(50% - 0.75px),
+    var(--border-color) calc(50% - 0.75px),
+    var(--border-color) calc(50% + 0.75px),
+    transparent calc(50% + 0.75px)
+  );
 }
 
 .status-dot-pulse {
@@ -960,9 +969,11 @@ h1, h2, h3, h4, .font-heading {
 }
 
 .work-hours-pill {
-  padding: 0 0.85rem 0 0.72rem;
+  margin-left: -14px;
+  padding: 0 0.9rem 0 1.3rem;
   flex-shrink: 0;
   position: relative;
+  clip-path: polygon(14px 0, 100% 0, 100% 100%, 0 100%);
 }
 
 .work-hours-pill.is-open {
@@ -1021,7 +1032,7 @@ h1, h2, h3, h4, .font-heading {
 
 @media (max-width: 1180px) {
   .work-hours-pill {
-    padding: 0 0.65rem;
+    padding: 0 0.7rem 0 1.15rem;
   }
   #work-hours-pill-text {
     display: none;
@@ -1039,7 +1050,9 @@ h1, h2, h3, h4, .font-heading {
   .work-hours-pill {
     width: 38px;
     height: 38px;
+    margin-left: 0;
     padding: 0;
+    clip-path: none;
     justify-content: center;
   }
 }
