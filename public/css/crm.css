@@ -1060,7 +1060,15 @@ body:has(#view-crm.active) #nexus-ai-fab {
   display: flex;
   flex-direction: column;
   gap: 0.9rem;
-  padding-bottom: 2rem;
+  padding-bottom: 2.5rem;
+}
+
+.crm-analytics-wrap > * {
+  flex-shrink: 0;
+}
+
+.crm-analytics-wrap .card {
+  overflow: visible;
 }
 
 .crm-analytics-toolbar {
