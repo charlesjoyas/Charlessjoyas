@@ -1786,6 +1786,47 @@ test('buildCrmAnalyticsReport computes WA/IG response speeds, SLA, per-advisor s
   assert.equal(camila.under15mPct, null);
   assert.ok(santiago.score > valeria.score);
   assert.ok(santiago.score > camila.score);
+  // Balanced samples include both advisors (Santiago WA & Valeria IG)
+  assert.ok(report.recentSamples.some(s => s.advisor === 'Santiago' && s.channel === 'whatsapp'));
+  assert.ok(report.recentSamples.some(s => s.advisor === 'Valeria' && s.channel === 'instagram'));
+});
+
+test('buildCrmAnalyticsReport ignores closing courtesy/emojis, bot warranty Q&A, and finalized stages to keep wait & score precise', () => {
+  const now = Date.parse('2026-12-17T18:00:00.000Z');
+  const min = 60 * 1000;
+  const hr = 60 * min;
+  const conversations = [
+    { id: 'c-courtesy', contactName: 'Diana', channel: 'instagram', stage: 'cotizando' },
+    { id: 'c-warranty', contactName: 'Luis', channel: 'whatsapp', stage: 'cotizando' },
+    { id: 'c-closed', contactName: 'Sofía', channel: 'instagram', stage: 'cerrado' }
+  ];
+  const messages = [
+    // Day 1: advisor answers Diana in 3m, Diana says "Muchas gracias" & "👍"; 48h later asks again & advisor answers in 2m
+    // Expect: NO 48h fake wait from "Muchas gracias", and NO pending unanswered thread
+    { id: 'cm1', conversationId: 'c-courtesy', direction: 'inbound', senderType: 'customer', text: 'Precio anillo?', timestamp: now - 50 * hr },
+    { id: 'cm2', conversationId: 'c-courtesy', direction: 'outbound', senderType: 'agent', senderName: 'Santiago', text: 'Vale $950.000', timestamp: now - 50 * hr + 3 * min },
+    { id: 'cm3', conversationId: 'c-courtesy', direction: 'inbound', senderType: 'customer', text: 'Muchas gracias', timestamp: now - 49 * hr },
+    { id: 'cm4', conversationId: 'c-courtesy', direction: 'inbound', senderType: 'customer', text: '👍', timestamp: now - 49 * hr + 5000 },
+    { id: 'cm5', conversationId: 'c-courtesy', direction: 'inbound', senderType: 'customer', text: 'Tienes cadena?', timestamp: now - 1 * hr },
+    { id: 'cm6', conversationId: 'c-courtesy', direction: 'outbound', senderType: 'agent', senderName: 'Santiago', text: 'Claro, mira esta opción', timestamp: now - 1 * hr + 2 * min },
+
+    // Client mentions "garantía" -> bot answers cleanly without handoff -> must NOT stay open as unanswered!
+    { id: 'wm1', conversationId: 'c-warranty', direction: 'inbound', senderType: 'customer', text: 'Tienen garantía las cadenas?', timestamp: now - 10 * hr },
+    { id: 'wm2', conversationId: 'c-warranty', direction: 'outbound', senderType: 'bot', senderName: 'Bot IA', model: 'deepseek-chat', text: 'Sí, todas nuestras joyas en oro 18k tienen garantía certificada.', timestamp: now - 10 * hr + 3000 },
+
+    // Closed deal where client sent a follow-up message after closing -> finalized stage does not penalize unanswered
+    { id: 'zm1', conversationId: 'c-closed', direction: 'inbound', senderType: 'customer', text: 'Paso ahorita a recogerla', timestamp: now - 2 * hr }
+  ];
+
+  const report = buildCrmAnalyticsReport({ conversations, messages, days: 30, nowTs: now });
+  assert.equal(report.summary.unansweredCount, 0);
+  assert.equal(report.unansweredThreads.length, 0);
+  const santiago = report.byAdvisor.find(a => a.name === 'Santiago');
+  assert.ok(santiago);
+  assert.equal(santiago.measuredWaitsCount, 2);
+  assert.equal(santiago.medianResponseMs, 2.5 * min);
+  assert.equal(santiago.under5mPct, 100);
+  assert.ok(santiago.score >= 85);
 });
 
 test('CRM analytics HTTP endpoints evaluate quality with DeepSeek AI and persist lastAiAudit', async () => {

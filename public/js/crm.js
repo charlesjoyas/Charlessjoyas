@@ -910,8 +910,8 @@
           <div><span>Msj cliente</span><strong>${c.inboundCount || 0}</strong></div>
           <div><span>Resp. Asesor</span><strong>${c.agentReplies || 0}</strong></div>
           <div><span>Resp. Bot IA</span><strong>${c.botReplies || 0}</strong></div>
-          <div><span>Prom. Asesor</span><strong>${fmtDuration(c.avgAgentResponseMs)}</strong></div>
           <div><span>Mediana Asesor</span><strong>${fmtDuration(c.medianAgentResponseMs)}</strong></div>
+          <div><span>P90 Asesor</span><strong>${fmtDuration(c.p90AgentResponseMs)}</strong></div>
           <div><span>≤ 15 min</span><strong>${c.under15mPct !== null && c.under15mPct !== undefined ? `${c.under15mPct}%` : '—'}</strong></div>
           <div><span>Sin responder</span><strong style="${(c.unansweredCount || 0) > 0 ? 'color:#ef4444;' : ''}">${c.unansweredCount || 0}</strong></div>
         </div>
@@ -975,9 +975,9 @@
           </div>
 
           <div class="card crm-kpi-card">
-            <span class="crm-kpi-label">Velocidad Respuesta Asesor</span>
-            <div class="crm-kpi-val">${fmtDuration(s.avgAgentResponseMs)}</div>
-            <span class="crm-kpi-sub">Mediana: <strong>${fmtDuration(s.medianAgentResponseMs)}</strong> · Bot: ${fmtDuration(s.avgBotResponseMs)}</span>
+            <span class="crm-kpi-label">Velocidad Típica (Mediana)</span>
+            <div class="crm-kpi-val">${fmtDuration(s.medianAgentResponseMs)}</div>
+            <span class="crm-kpi-sub">Prom: <strong>${fmtDuration(s.avgAgentResponseMs)}</strong> · P90: ${fmtDuration(s.p90AgentResponseMs)} · Bot: ${fmtDuration(s.avgBotResponseMs)}</span>
           </div>
 
           <div class="card crm-kpi-card">
@@ -1037,7 +1037,7 @@
         <div class="card crm-analytics-card">
           <div class="crm-analytics-card-head" style="margin-bottom:0.6rem;">
             <h4 style="margin:0;">👥 Desempeño por Trabajador / Asesor (${(data.byAdvisor || []).length})</h4>
-            <span style="font-size:0.76rem; color:var(--text-muted);">Score = 45% rapidez · 25% SLA ≤15m · 20% atención · 10% cierre</span>
+            <span style="font-size:0.76rem; color:var(--text-muted);">Score = 40% rapidez real (70% mediana) · 30% SLA (≤5m/≤15m) · 20% sin abandonos · 10% cierres</span>
           </div>
           ${(data.byAdvisor || []).length ? `
             <div class="crm-advisor-grid">
@@ -1049,15 +1049,15 @@
                       <div>
                         <strong style="font-size:0.94rem;">👤 ${esc(a.name)}</strong>
                         <div style="font-size:0.74rem; color:var(--text-muted);">
-                          ${a.conversationsHandled} chats · ${a.repliesCount} resp. (💬 ${a.whatsappReplies} · 📸 ${a.instagramReplies}) · ${a.convertedCount} cierres
+                          ${a.conversationsHandled} chats · ${a.repliesCount} resp. (💬 ${a.whatsappReplies} · 📸 ${a.instagramReplies}) · ${a.convertedCount} cierres${a.unansweredOwnedCount > 0 ? ` · <span style="color:#ef4444;font-weight:700;">${a.unansweredOwnedCount} pend.</span>` : ''}
                         </div>
                       </div>
                       <span class="crm-score-pill tier-${scoreTier(a.score)}">${a.score}/100</span>
                     </div>
                     <div class="crm-analytics-mini-grid" style="margin-top:0.55rem;">
-                      <div><span>Promedio</span><strong>${fmtDuration(a.avgResponseMs)}</strong></div>
                       <div><span>Mediana</span><strong>${fmtDuration(a.medianResponseMs)}</strong></div>
-                      <div><span>Más rápida</span><strong>${fmtDuration(a.fastestResponseMs)}</strong></div>
+                      <div><span>Promedio</span><strong>${fmtDuration(a.avgResponseMs)}</strong></div>
+                      <div><span>P90 (90%)</span><strong>${fmtDuration(a.p90ResponseMs)}</strong></div>
                       <div><span>Más lenta</span><strong>${fmtDuration(a.slowestResponseMs)}</strong></div>
                       <div><span>≤ 5 min</span><strong>${a.under5mPct !== null && a.under5mPct !== undefined ? `${a.under5mPct}%` : '—'}</strong></div>
                       <div><span>≤ 15 min</span><strong>${a.under15mPct !== null && a.under15mPct !== undefined ? `${a.under15mPct}%` : '—'}</strong></div>
