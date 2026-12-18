@@ -1033,7 +1033,8 @@ body:has(#view-crm.active) #nexus-ai-fab {
   .crm-advisor-grid {
     grid-template-columns: 1fr;
   }
-  .crm-analytics-mini-grid {
+  .crm-analytics-mini-grid,
+  .crm-advisor-card .crm-analytics-mini-grid {
     grid-template-columns: repeat(2, minmax(90px, 1fr));
   }
   .crm-analytics-toolbar {
@@ -1179,6 +1180,10 @@ body:has(#view-crm.active) #nexus-ai-fab {
   display: grid;
   grid-template-columns: repeat(4, minmax(70px, 1fr));
   gap: 0.5rem;
+}
+
+.crm-advisor-card .crm-analytics-mini-grid {
+  grid-template-columns: repeat(3, minmax(70px, 1fr));
 }
 
 .crm-analytics-mini-grid > div {

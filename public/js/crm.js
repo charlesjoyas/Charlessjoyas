@@ -913,7 +913,7 @@
           <div><span>Mediana Asesor</span><strong>${fmtDuration(c.medianAgentResponseMs)}</strong></div>
           <div><span>P90 Asesor</span><strong>${fmtDuration(c.p90AgentResponseMs)}</strong></div>
           <div><span>≤ 15 min</span><strong>${c.under15mPct !== null && c.under15mPct !== undefined ? `${c.under15mPct}%` : '—'}</strong></div>
-          <div><span>Sin responder</span><strong style="${(c.unansweredCount || 0) > 0 ? 'color:#ef4444;' : ''}">${c.unansweredCount || 0}${c.outOfHoursUnansweredCount > 0 ? ` <small style="font-weight:600;color:#93c5fd;">(+${c.outOfHoursUnansweredCount}🌙)</small>` : ''}</strong></div>
+          <div><span>Sin responder</span><strong style="${(c.unansweredCount || 0) > 0 ? 'color:#ef4444;' : ''}">${c.unansweredCount || 0}${c.outOfHoursUnansweredCount > 0 ? ` <small style="font-weight:700;color:#0284c7;">(+${c.outOfHoursUnansweredCount}🌙)</small>` : ''}</strong></div>
         </div>
       </div>
     `;
@@ -1103,7 +1103,7 @@
                       <span>${t.channel === 'instagram' ? '📸 IG' : '💬 WA'}</span>
                       <strong>${esc(t.contactName || 'Cliente')}</strong>
                       ${t.outOfHours
-                        ? `<span class="crm-score-pill" style="font-size:0.71rem; color:#93c5fd; border-color:rgba(147,197,253,0.45); background:rgba(59,130,246,0.12);">🌙 Fuera de horario (${fmtDuration(t.calendarWaitingMs)})</span>`
+                        ? `<span class="crm-score-pill" style="font-size:0.71rem; color:#0284c7; border-color:rgba(2,132,199,0.42); background:rgba(2,132,199,0.12);">🌙 Fuera de horario (${fmtDuration(t.calendarWaitingMs)})</span>`
                         : `<span class="crm-score-pill ${t.waitingMs > 1800000 ? 'tier-low' : 'tier-mid'}" style="font-size:0.71rem;">Esperando ${fmtDuration(t.waitingMs)}</span>`
                       }
                     </div>
