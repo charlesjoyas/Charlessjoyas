@@ -153,7 +153,7 @@
   .nav-icon { width:24px; height:24px; }
   .kpi-icon-indigo { font-size:0; }
   .kpi-icon-indigo::before { content:'\E001'; font:26px/1 'Charles Glass Icons'; }
-  .nav-icon svg { width:22px; height:22px; flex-shrink:0; }
+  .nav-icon svg { width:22px; height:22px; padding:2.5px; box-sizing:border-box; flex-shrink:0; display:block; }
   .nexus-ai-fab-icon { font-size:21px; }
   .modal-close-btn, .nexus-ai-btn-icon[title='Cerrar Copilot'] { font-size:0 !important; }
   .modal-close-btn::before, .nexus-ai-btn-icon[title='Cerrar Copilot']::before { content:'\E002'; font:22px/1 'Charles Glass Icons'; }

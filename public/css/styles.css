@@ -555,6 +555,13 @@ h1, h2, h3, h4, .font-heading {
   flex-shrink: 0;
 }
 
+.nav-icon svg {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  display: block;
+}
+
 .nav-item.active .nav-icon {
   color: var(--brand-primary);
 }
