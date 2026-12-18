@@ -204,7 +204,7 @@
       const isIg = String(conv.channel || '').toLowerCase() === 'instagram';
       const channelLabel = isIg ? '📸 Instagram' : '💬 WhatsApp';
       const sender = String(conv.contactName || conv.phone || 'Cliente').trim();
-      const rawPreview = String(conv.lastMessagePreview || 'Nuevo mensaje recibido').trim();
+      const rawPreview = String(conv.lastInboundPreview || conv.lastMessagePreview || 'Nuevo mensaje recibido').trim();
       const preview = rawPreview.length > 95 ? `${rawPreview.slice(0, 92)}...` : rawPreview;
       const needsAdvisor = Array.isArray(conv.tags) && conv.tags.includes('requiere_asesor');
       toast.innerHTML = `
@@ -228,12 +228,18 @@
 
     const openConv = async () => {
       dismissCrmToast(toast);
-      if (state.app && typeof state.app.switchView === 'function') {
-        state.app.switchView('crm');
-      }
+      const alreadyInCrm = state.app?.currentParentView === 'crm';
       state.subTab = 'inbox';
+      state.mobileView = 'chat';
+      if (conv?.id) state.selectedId = conv.id;
+      if (!alreadyInCrm && state.app && typeof state.app.switchView === 'function') {
+        state.app.switchView('crm');
+        return;
+      }
       if (conv?.id && typeof window !== 'undefined' && window.NexusCrm?.selectConversation) {
         await window.NexusCrm.selectConversation(conv.id);
+      } else {
+        await refresh();
       }
     };
     toast.addEventListener('click', openConv);
@@ -245,14 +251,20 @@
     });
 
     stack.appendChild(toast);
-    setTimeout(() => dismissCrmToast(toast), 5500);
+    let hideTimer = setTimeout(() => dismissCrmToast(toast), 5800);
+    toast.addEventListener('mouseenter', () => {
+      if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
+    });
+    toast.addEventListener('mouseleave', () => {
+      if (!hideTimer) hideTimer = setTimeout(() => dismissCrmToast(toast), 2800);
+    });
   }
 
   function detectAndNotifyNewMessages(overview, { excludeSelected = false } = {}) {
     const convs = Array.isArray(overview?.conversations) ? overview.conversations : [];
     if (!state.activitySeeded) {
       convs.forEach(c => {
-        if (c?.id) state.knownConvActivity[c.id] = Number(c.lastMessageAt) || 0;
+        if (c?.id) state.knownConvActivity[c.id] = Number(c.lastInboundAt || c.lastMessageAt) || 0;
       });
       state.activitySeeded = true;
       return;
@@ -262,7 +274,7 @@
     convs.forEach(c => {
       if (!c?.id) return;
       const prevTs = Number(state.knownConvActivity[c.id] || 0);
-      const curTs = Number(c.lastMessageAt) || 0;
+      const curTs = Number(c.lastInboundAt || c.lastMessageAt) || 0;
       if (curTs > prevTs) state.knownConvActivity[c.id] = curTs;
       if (curTs > prevTs && Number(c.unreadCount || 0) > 0) {
         if (excludeSelected && c.id === state.selectedId) return;
@@ -329,7 +341,7 @@
         state.selectedId = overview.conversations[0].id;
       }
       let detail = null;
-      if (state.selectedId) {
+      if (state.selectedId && state.subTab === 'inbox') {
         try {
           detail = await api(`/api/crm/conversations/${encodeURIComponent(state.selectedId)}`);
           const targetConv = overview.conversations.find(c => c.id === state.selectedId);
