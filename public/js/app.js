@@ -1640,6 +1640,14 @@ class NexusApp {
 
   _ghostUserObj() { return null; }
 
+  _finishBootSplash() {
+    const root = document.documentElement;
+    if (!root.classList.contains('auth-pending')) return;
+    root.classList.add('boot-leaving');
+    root.classList.remove('auth-pending');
+    setTimeout(() => root.classList.remove('boot-leaving'), 260);
+  }
+
   async checkAuth() {
     try {
       const res = await fetch('/api/auth/session', { cache:'no-store', signal:AbortSignal.timeout(25000) });
@@ -1648,7 +1656,7 @@ class NexusApp {
     this.currentUser = null;
     this.removeBrowserStorage('nexus_pos_user');
     this.removeBrowserStorage('nexus_pos_data');
-    document.documentElement.classList.remove('auth-pending');
+    this._finishBootSplash();
     document.documentElement.classList.add('boot-unauth');
     document.body.classList.add('not-authenticated');
     const overlay = document.getElementById('login-screen');
@@ -1710,7 +1718,8 @@ class NexusApp {
     this.currentUser = this.data.users.find(u => u.id === user.id);
     if (!this.currentUser) throw new Error('La cuenta no está disponible.');
     this.writeBrowserStorage('nexus_pos_user', JSON.stringify(this.currentUser));
-    document.documentElement.classList.remove('boot-unauth', 'auth-pending');
+    document.documentElement.classList.remove('boot-unauth');
+    this._finishBootSplash();
     document.body.classList.remove('not-authenticated');
     const overlay=document.getElementById('login-screen');
     if(overlay){overlay.classList.remove('active');overlay.style.display='none';}

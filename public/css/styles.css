@@ -6817,27 +6817,9 @@ body,
   #login-screen { align-items:flex-start !important; }
 }
 
-/* Smooth accounting table row hover + subtle boot progress + reduced-motion support */
+/* Smooth accounting table row hover + reduced-motion support */
 .data-table tbody tr {
   transition: background-color 0.12s ease;
-}
-
-@keyframes nexusBootBar {
-  0% { transform: translateX(-65%); }
-  100% { transform: translateX(180%); }
-}
-
-html.auth-pending::before {
-  content: '';
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 45%;
-  height: 2.5px;
-  z-index: 99999;
-  background: linear-gradient(90deg, transparent, var(--brand-primary, #6366f1), #38bdf8, transparent);
-  animation: nexusBootBar 1.1s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-  pointer-events: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
