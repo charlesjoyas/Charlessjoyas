@@ -2085,9 +2085,9 @@ class NexusApp {
     if (this.data && this.data.store) {
       this.data.store.cashier = this.currentUser.name;
     }
-    const storePill = document.querySelector('.store-status-pill span:last-child');
+    const storePill = document.getElementById('header-cash-text');
     if (storePill) {
-      storePill.textContent = `Sucursal Central - Operador: ${this.currentUser.name} (${this.currentUser.role})`;
+      storePill.textContent = `Sucursal Central · ${this.currentUser.name}`;
     }
 
     if (roleEl) {
@@ -14081,6 +14081,12 @@ class NexusApp {
     const shift = this.data.cashShiftLog || { status: 'Cerrado' };
     const isOpen = shift.status === 'Abierto';
 
+    const capsuleEl = document.getElementById('header-status-capsule');
+    if (capsuleEl) {
+      capsuleEl.classList.toggle('is-open', isOpen);
+      capsuleEl.classList.toggle('is-closed', !isOpen);
+    }
+
     const whBtn = document.getElementById('header-work-hours-btn');
     const whSun = document.getElementById('work-hours-sun-icon');
     const whMoon = document.getElementById('work-hours-moon-icon');
@@ -14102,17 +14108,17 @@ class NexusApp {
       shift.expectedCashInDrawer = currentExpected;
       dotEl.style.backgroundColor = '#10B981';
       dotEl.style.boxShadow = '0 0 0 3px rgba(16, 185, 129, 0.25)';
-      const op = shift.openedBy ? ` · Op: ${shift.openedBy}` : '';
-      textEl.innerText = `Caja #1 (Abierta: ${this.formatCurrency(currentExpected)})${op}`;
+      const shortOp = shift.openedBy ? ` · ${String(shift.openedBy).trim().split(/\s+/)[0]}` : '';
+      textEl.innerText = `Caja #1 · ${this.formatCurrency(currentExpected)}${shortOp}`;
       if (pillEl) {
         pillEl.title = `Turno ABIERTO por ${shift.openedBy || 'Cajero'}. Base: ${this.formatCurrency(liveTotals.openingCash || 0)} · En caja: ${this.formatCurrency(currentExpected)}. Clic para arqueo.`;
       }
     } else {
       dotEl.style.backgroundColor = '#EF4444';
       dotEl.style.boxShadow = '0 0 0 3px rgba(239, 68, 68, 0.25)';
-      textEl.innerText = `Caja #1 (Cerrada) · Clic para abrir turno`;
+      textEl.innerText = `Caja cerrada · Abrir`;
       if (pillEl) {
-        pillEl.title = `Turno CERRADO. Clic para abrir turno de caja.`;
+        pillEl.title = `Caja #1 CERRADA. Clic para abrir turno de caja.`;
       }
     }
   }

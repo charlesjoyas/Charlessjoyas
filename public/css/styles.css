@@ -758,34 +758,101 @@ h1, h2, h3, h4, .font-heading {
   border-radius: 4px;
 }
 
-.store-status-pill {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  background: var(--emerald-bg);
-  color: var(--emerald-text);
-  padding: 0.4rem 0.85rem;
-  border-radius: var(--radius-full);
-  font-size: 0.78rem;
-  font-weight: 600;
-  border: 1px solid rgba(16, 185, 129, 0.2);
-  min-width: 0;
-  max-width: 260px;
+/* Unified Header Status Capsule (Cash Shift + CRM Work Hours) */
+.header-status-capsule {
+  display: inline-flex;
+  align-items: stretch;
+  height: 36px;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface);
+  backdrop-filter: blur(14px) saturate(130%);
+  -webkit-backdrop-filter: blur(14px) saturate(130%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 4px 14px rgba(15, 23, 42, 0.12);
   overflow: hidden;
+  min-width: 0;
+  max-width: 440px;
   flex-shrink: 1;
+  transition: border-color 0.22s ease, box-shadow 0.22s ease;
 }
 
-.store-status-pill span:last-child {
+.header-status-capsule.is-open {
+  border-color: rgba(16, 185, 129, 0.34);
+}
+
+.header-status-capsule.is-closed {
+  border-color: rgba(56, 189, 248, 0.28);
+}
+
+.header-status-capsule:hover {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 8px 20px rgba(15, 23, 42, 0.18);
+}
+
+.capsule-seg {
+  appearance: none;
+  border: none;
+  background: transparent;
+  font-family: var(--font-body);
+  font-size: 0.77rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.48rem;
+  height: 100%;
+  cursor: pointer;
+  outline: none;
+  white-space: nowrap;
+  transition: background-color 0.18s ease, color 0.18s ease;
+}
+
+.capsule-seg:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--brand-glow);
+}
+
+.capsule-cash-seg {
+  padding: 0 0.75rem 0 0.85rem;
+  color: var(--emerald-text);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.header-status-capsule.is-open .capsule-cash-seg {
+  background: rgba(16, 185, 129, 0.1);
+  color: var(--emerald-text);
+}
+
+.header-status-capsule.is-open .capsule-cash-seg:hover {
+  background: rgba(16, 185, 129, 0.18);
+}
+
+.header-status-capsule.is-closed .capsule-cash-seg {
+  background: rgba(239, 68, 68, 0.08);
+  color: var(--text-main);
+}
+
+.header-status-capsule.is-closed .capsule-cash-seg:hover {
+  background: rgba(239, 68, 68, 0.15);
+}
+
+.capsule-cash-seg span:last-child {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
-  flex: 1;
+}
+
+.capsule-divider {
+  width: 1px;
+  align-self: stretch;
+  margin: 6px 0;
+  background: var(--border-color);
+  flex-shrink: 0;
 }
 
 .status-dot-pulse {
   width: 8px;
   height: 8px;
+  flex-shrink: 0;
   background-color: var(--emerald-success);
   border-radius: 50%;
   box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.22);
@@ -844,56 +911,45 @@ h1, h2, h3, h4, .font-heading {
 }
 
 .work-hours-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  height: 36px;
-  padding: 0 0.85rem;
-  border-radius: 999px;
-  font-size: 0.77rem;
-  font-weight: 700;
-  font-family: var(--font-body);
-  cursor: pointer;
+  padding: 0 0.85rem 0 0.72rem;
   flex-shrink: 0;
   position: relative;
-  outline: none;
-  white-space: nowrap;
-  backdrop-filter: blur(12px) saturate(125%);
-  -webkit-backdrop-filter: blur(12px) saturate(125%);
-  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-.work-hours-pill:hover {
-  transform: translateY(-1px);
-  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.16);
-}
-
-.work-hours-pill:focus-visible {
-  box-shadow: 0 0 0 2px var(--brand-glow);
 }
 
 .work-hours-pill.is-open {
   background: rgba(245, 158, 11, 0.14);
-  border: 1px solid rgba(245, 158, 11, 0.38);
   color: #b45309;
+}
+
+.work-hours-pill.is-open:hover {
+  background: rgba(245, 158, 11, 0.22);
 }
 
 [data-theme="dark"] .work-hours-pill.is-open {
   background: rgba(245, 158, 11, 0.15);
-  border-color: rgba(251, 191, 36, 0.35);
   color: #fbbf24;
+}
+
+[data-theme="dark"] .work-hours-pill.is-open:hover {
+  background: rgba(245, 158, 11, 0.24);
 }
 
 .work-hours-pill.is-closed {
   background: rgba(56, 189, 248, 0.12);
-  border: 1px solid rgba(56, 189, 248, 0.34);
   color: #0369a1;
+}
+
+.work-hours-pill.is-closed:hover {
+  background: rgba(56, 189, 248, 0.2);
 }
 
 [data-theme="dark"] .work-hours-pill.is-closed {
   background: rgba(56, 189, 248, 0.14);
-  border-color: rgba(56, 189, 248, 0.32);
   color: #7dd3fc;
+}
+
+[data-theme="dark"] .work-hours-pill.is-closed:hover {
+  background: rgba(56, 189, 248, 0.23);
 }
 
 .work-hours-pill.is-open .work-hours-sun {
@@ -914,15 +970,28 @@ h1, h2, h3, h4, .font-heading {
   transform: rotate(-12deg) scale(1.08);
 }
 
+@media (max-width: 1180px) {
+  .work-hours-pill {
+    padding: 0 0.65rem;
+  }
+  #work-hours-pill-text {
+    display: none;
+  }
+}
+
 @media (max-width: 768px) {
+  .header-status-capsule {
+    height: 38px;
+  }
+  .capsule-cash-seg,
+  .capsule-divider {
+    display: none !important;
+  }
   .work-hours-pill {
     width: 38px;
     height: 38px;
     padding: 0;
     justify-content: center;
-  }
-  #work-hours-pill-text {
-    display: none;
   }
 }
 
@@ -3275,10 +3344,12 @@ body.not-authenticated #app {
     display: none !important;
   }
 
-  .store-status-pill {
-    max-width: 120px !important;
+  .header-status-capsule {
+    max-width: 245px !important;
+  }
+  .capsule-cash-seg {
     font-size: 0.72rem !important;
-    padding: 0.3rem 0.55rem !important;
+    padding: 0 0.55rem 0 0.65rem !important;
   }
 
   .top-bar-right {
@@ -3443,9 +3514,7 @@ body.not-authenticated #app {
     gap: 0 !important;
   }
 
-  .store-status-pill {
-    display: none !important;
-  }
+  /* Compact mobile header keeps only sun/moon work-hours trigger inside capsule */
 
   .kpi-grid {
     grid-template-columns: 1fr 1fr !important;

@@ -235,7 +235,7 @@
   </style>
 
   <!-- Stylesheet -->
-  <link rel="stylesheet" href="css/styles.css?v=80">
+  <link rel="stylesheet" href="css/styles.css?v=81">
   <link rel="stylesheet" href="css/nexus_ai.css?v=64">
   <link rel="stylesheet" href="css/crm.css?v=10">
 
@@ -463,7 +463,7 @@
     }
   </style>
   <!-- Local-only visual prototype; business scripts remain unchanged. -->
-  <link rel="stylesheet" href="css/glass-local.css?v=9" data-appearance="glass" media="not all">
+  <link rel="stylesheet" href="css/glass-local.css?v=10" data-appearance="glass" media="not all">
   <link rel="stylesheet" href="css/glass-ui-icons.css?v=1" data-appearance="glass" media="not all">
   <link rel="stylesheet" href="css/glass-tables.css?v=1" data-appearance="glass" media="not all">
   <link rel="stylesheet" href="css/glass-reports.css?v=2" data-appearance="glass" media="not all">
@@ -779,17 +779,19 @@
             <span>Buscar producto, cliente o factura...</span>
             <span class="kbd-shortcut">Ctrl K</span>
           </div>
-          <div class="store-status-pill" id="header-cash-status-pill" onclick="app.onHeaderCashPillClick()" style="cursor:pointer;" title="Ver estado del arqueo de caja">
-            <span class="status-dot-pulse" id="header-cash-dot" style="background-color:#64748b;box-shadow:none;"></span>
-            <span id="header-cash-text">Caja #1 · Verificando...</span>
+          <div class="header-status-capsule is-closed" id="header-status-capsule">
+            <button type="button" class="capsule-seg capsule-cash-seg store-status-pill" id="header-cash-status-pill" onclick="app.onHeaderCashPillClick()" title="Ver estado del arqueo de caja">
+              <span class="status-dot-pulse" id="header-cash-dot" style="background-color:#64748b;box-shadow:none;"></span>
+              <span id="header-cash-text">Caja #1 · Verificando...</span>
+            </button>
+            <span class="capsule-divider" aria-hidden="true"></span>
+            <button type="button" class="capsule-seg capsule-hours-seg work-hours-pill is-closed" id="header-work-hours-btn" onclick="app.onWorkHoursIconClick(event)" title="Fuera del horario laboral" aria-label="Fuera del horario laboral">
+              <svg id="work-hours-sun-icon" class="theme-icon work-hours-sun hidden" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4.5"/><line x1="12" y1="1.5" x2="12" y2="3.5"/><line x1="12" y1="20.5" x2="12" y2="22.5"/><line x1="4.58" y1="4.58" x2="6" y2="6"/><line x1="18" y1="18" x2="19.42" y2="19.42"/><line x1="1.5" y1="12" x2="3.5" y2="12"/><line x1="20.5" y1="12" x2="22.5" y2="12"/><line x1="4.58" y1="19.42" x2="6" y2="18"/><line x1="18" y1="6" x2="19.42" y2="4.58"/></svg>
+              <svg id="work-hours-moon-icon" class="theme-icon work-hours-moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11z"/><path d="M18.5 5v3M17 6.5h3"/></svg>
+              <span id="work-hours-pill-text">Fuera de horario</span>
+            </button>
           </div>
         </div>
-
-        <button type="button" class="work-hours-pill is-closed" id="header-work-hours-btn" onclick="app.onWorkHoursIconClick(event)" title="Fuera del horario laboral" aria-label="Fuera del horario laboral">
-          <svg id="work-hours-sun-icon" class="theme-icon work-hours-sun hidden" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4.5"/><line x1="12" y1="1.5" x2="12" y2="3.5"/><line x1="12" y1="20.5" x2="12" y2="22.5"/><line x1="4.58" y1="4.58" x2="6" y2="6"/><line x1="18" y1="18" x2="19.42" y2="19.42"/><line x1="1.5" y1="12" x2="3.5" y2="12"/><line x1="20.5" y1="12" x2="22.5" y2="12"/><line x1="4.58" y1="19.42" x2="6" y2="18"/><line x1="18" y1="6" x2="19.42" y2="4.58"/></svg>
-          <svg id="work-hours-moon-icon" class="theme-icon work-hours-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11z"/><path d="M18.5 5v3M17 6.5h3"/></svg>
-          <span id="work-hours-pill-text">Fuera de horario</span>
-        </button>
 
         <div class="top-bar-right">
           <!-- THEME TOGGLE BUTTON -->
@@ -6045,7 +6047,7 @@
   <script src="js/safety.js?v=137" defer></script>
   <script src="js/ledger.js?v=2" defer></script>
   <script src="js/reconciliation.js?v=1" defer></script>
-  <script src="js/app.js?v=144" defer></script>
+  <script src="js/app.js?v=145" defer></script>
   <script src="js/chain-lots.js?v=121" defer></script>
   <script src="js/scrap-gold.js?v=132" defer></script>
   <script src="js/push-notifications.js?v=1" defer></script>
