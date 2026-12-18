@@ -957,7 +957,7 @@
     `;
 
     if (state.busy.loadingAnalytics && !data) {
-      return `<div class="crm-analytics-wrap">${toolbar}<div class="card crm-empty">Calculando métricas de respuesta...</div></div>`;
+      return `<div class="crm-analytics-wrap">${toolbar}<div class="card crm-skeleton-stack"><div class="crm-skeleton-bar" style="width:45%;"></div><div class="crm-skeleton-bar" style="width:92%;height:42px;"></div><div class="crm-skeleton-bar" style="width:78%;height:42px;"></div></div></div>`;
     }
     if (!data) {
       return `<div class="crm-analytics-wrap">${toolbar}<div class="card crm-empty">No se pudieron cargar los indicadores. <button type="button" class="btn btn-secondary text-sm" onclick="NexusCrm.loadAnalytics()">Reintentar</button></div></div>`;

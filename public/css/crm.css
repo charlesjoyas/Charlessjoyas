@@ -1271,4 +1271,70 @@ body:has(#view-crm.active) #nexus-ai-fab {
   border-radius: 10px;
   border: 1px solid var(--border-color);
   background: var(--bg-surface-hover);
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+/* Smooth CRM tab & KPI transitions + shimmer loading state */
+@keyframes crmPanelEnter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.crm-analytics-wrap,
+.crm-pipeline-board,
+.crm-settings-grid {
+  animation: crmPanelEnter 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.crm-analytics-wrap .crm-kpi-strip > .crm-kpi-card {
+  animation: crmPanelEnter 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.crm-analytics-wrap .crm-kpi-strip > .crm-kpi-card:nth-child(2) { animation-delay: 35ms; }
+.crm-analytics-wrap .crm-kpi-strip > .crm-kpi-card:nth-child(3) { animation-delay: 70ms; }
+.crm-analytics-wrap .crm-kpi-strip > .crm-kpi-card:nth-child(4) { animation-delay: 105ms; }
+
+.crm-tab-btn,
+.crm-pill,
+.crm-thread-item {
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.12s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.crm-tab-btn:active,
+.crm-pill:active {
+  transform: scale(0.97);
+}
+
+@keyframes crmShimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+.crm-skeleton-stack {
+  display: grid;
+  gap: 0.75rem;
+  padding: 0.5rem 0;
+}
+
+.crm-skeleton-bar {
+  height: 16px;
+  border-radius: 8px;
+  background: linear-gradient(90deg, rgba(148, 163, 184, 0.12) 25%, rgba(148, 163, 184, 0.24) 50%, rgba(148, 163, 184, 0.12) 75%);
+  background-size: 200% 100%;
+  animation: crmShimmer 1.35s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .crm-analytics-wrap,
+  .crm-pipeline-board,
+  .crm-settings-grid,
+  .crm-analytics-wrap .crm-kpi-strip > .crm-kpi-card,
+  .crm-skeleton-bar {
+    animation: none !important;
+  }
+  .crm-tab-btn,
+  .crm-pill,
+  .crm-thread-item,
+  .crm-unanswered-row {
+    transition: none !important;
+  }
 }
