@@ -5150,9 +5150,14 @@
       </div>
       <div class="modal-footer" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; padding:1rem 1.25rem; border-top:1px solid var(--border-color);">
         <button type="button" class="btn btn-secondary text-xs" onclick="app.closeModal('customer-movements-modal')">Cerrar</button>
-        <button type="button" id="cust-mov-abono-btn" class="btn btn-primary text-xs" style="display:none; align-items:center; gap:6px; font-weight:700;">
-          <span>💳 Registrar Abono a este Cliente</span>
-        </button>
+        <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
+          <button type="button" id="cust-mov-pdf-btn" class="btn btn-secondary text-xs" style="display:inline-flex; align-items:center; gap:6px; font-weight:700;" onclick="app.exportCustomerPaymentsPdf(app._currentCustomerMovementsId)">
+            <span>📄 Exportar PDF Abonos</span>
+          </button>
+          <button type="button" id="cust-mov-abono-btn" class="btn btn-primary text-xs" style="display:none; align-items:center; gap:6px; font-weight:700;">
+            <span>💳 Registrar Abono a este Cliente</span>
+          </button>
+        </div>
       </div>
     </div>
   </div>
@@ -5825,7 +5830,7 @@
   <script src="js/safety.js?v=137" defer></script>
   <script src="js/ledger.js?v=2" defer></script>
   <script src="js/reconciliation.js?v=1" defer></script>
-  <script src="js/app.js?v=138" defer></script>
+  <script src="js/app.js?v=139" defer></script>
   <script src="js/chain-lots.js?v=121" defer></script>
   <script src="js/scrap-gold.js?v=132" defer></script>
   <script src="js/push-notifications.js?v=1" defer></script>

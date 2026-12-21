@@ -6417,11 +6417,12 @@ class NexusApp {
         ? `<button type="button" class="btn btn-secondary text-xs" style="padding:3px 8px;" onclick="app.openCustomerInCrm('${this.escapeHtml(c.id)}')" title="Abrir chat en CRM">💬 CRM</button>`
         : '';
       const movBtn = `<button type="button" class="btn btn-secondary text-xs" style="padding:3px 9px; font-weight:600;" onclick="app.openCustomerMovementsModal('${this.escapeJsAttr(c.id)}')" title="Ver movimientos y pagos del cliente">📋 Movimientos</button>`;
+      const pdfBtn = `<button type="button" class="btn btn-secondary text-xs" style="padding:3px 9px; font-weight:600;" onclick="app.exportCustomerPaymentsPdf('${this.escapeJsAttr(c.id)}')" title="Exportar historial de abonos en PDF">📄 PDF Abonos</button>`;
       const abonoBtn = c.creditBalance > 0 ? `<button class="btn btn-primary text-xs" style="padding:3px 10px;" onclick="app.openAbonoModalByEntity('customer', '${this.escapeHtml(c.id)}')">💳 Abonar</button>` : '';
       const editBtn = canEditCust ? `<button class="btn-action-edit" onclick="app.openEditCustomerModal('${this.escapeHtml(c.id)}')">Editar</button>` : '';
       const deleteBtn = canDeleteCust ? `<button class="btn-action-delete" onclick="app.deleteCustomer('${this.escapeHtml(c.id)}')">Eliminar</button>` : '';
 
-      const actions = `${crmBtn}${movBtn}${abonoBtn}${editBtn}${deleteBtn}`;
+      const actions = `${crmBtn}${movBtn}${pdfBtn}${abonoBtn}${editBtn}${deleteBtn}`;
       const actionHtml = actions ? `<div class="action-btn-group">${actions}</div>` : `<span class="badge badge-inactive" style="font-size:0.72rem;">Solo Lectura</span>`;
 
       const paymentBadges = (c.allowedPaymentMethods || ['Efectivo', 'Transferencia', 'Crédito', 'Plan Separe']).map(m => {
@@ -6683,6 +6684,7 @@ class NexusApp {
 
     return {
       customer: cust,
+      credits: custCredits,
       totalBilled: Math.round(totalBilled * 100) / 100,
       totalPaid: Math.round(totalPaid * 100) / 100,
       currentDebt: Math.round(currentDebt * 100) / 100,
@@ -6695,6 +6697,312 @@ class NexusApp {
         sales: movements.filter(m => m.filterTags.includes('sales')).length
       }
     };
+  }
+
+  buildCustomerPaymentsPdfHtml(customerIdentifier) {
+    const report = this.getCustomerMovementsReport(customerIdentifier);
+    if (!report) return null;
+
+    const { customer: cust, credits = [], totalBilled, totalPaid, currentDebt, creditLimit, availableCredit, movements } = report;
+    const paymentRows = movements.filter(m => m.filterTags.includes('payments'));
+    const store = this.data.store || {};
+    const storeName = this.escapeHtml(store.name || 'CHARLES JOYAS');
+    const legalName = this.escapeHtml(store.legalName || 'Inversiones Charles Joyas S.A.S');
+    const taxId = this.escapeHtml(store.taxId || '');
+    const addressLine = this.escapeHtml([store.address, store.addressExtra].filter(Boolean).join(' · '));
+    const phone = this.escapeHtml(store.phone || '');
+    const email = this.escapeHtml(store.email || '');
+    const rawLogo = store.branding?.logoUrl ? String(store.branding.logoUrl).trim() : '';
+    const safeLogo = (/^(https?:\/\/|data:image\/(png|jpe?g|webp|gif);base64,|\/|\.\/)/i.test(rawLogo)) ? this.escapeHtml(rawLogo) : '';
+    const logoHtml = safeLogo
+      ? `<img src="${safeLogo}" alt="${storeName}" class="cj-logo">`
+      : `<div class="cj-monogram">CJ</div>`;
+
+    const now = new Date();
+    const issuedDate = now.toLocaleDateString('es-CO', { year: 'numeric', month: '2-digit', day: '2-digit' });
+    const issuedTime = now.toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' });
+    const issuedBy = this.escapeHtml(this.currentUser?.name || store.cashier || 'Administración');
+    const docType = this.escapeHtml(cust.docType || (cust.document && String(cust.document).includes('-') ? 'NIT' : 'CC'));
+    const slugName = String(cust.name || 'Cliente').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_|_$/g, '') || 'Cliente';
+    const fileTitle = `Historial_Abonos_${slugName}_Charles_Joyas_${now.toISOString().slice(0, 10)}`;
+
+    const paymentRowsHtml = paymentRows.length === 0
+      ? `<tr><td colspan="6" class="cj-empty">Este cliente aún no registra pagos ni abonos aplicados.</td></tr>`
+      : paymentRows.map((m, idx) => `
+          <tr>
+            <td class="cj-num">${idx + 1}</td>
+            <td class="cj-nowrap">
+              <div class="cj-date">${this.escapeHtml(m.date)}</div>
+              ${m.time ? `<div class="cj-sub">${this.escapeHtml(m.time)}</div>` : ''}
+            </td>
+            <td class="cj-nowrap"><span class="cj-badge cj-badge-${this.escapeHtml(m.badgeTone || 'indigo')}">${this.escapeHtml(m.typeLabel)}</span></td>
+            <td class="cj-mono cj-nowrap">${this.escapeHtml(m.reference)}</td>
+            <td>
+              <div class="cj-detail">${this.escapeHtml(m.detail)}</div>
+              <div class="cj-sub">${this.escapeHtml(m.method)}</div>
+            </td>
+            <td class="cj-amount">+${this.formatCurrency(m.paidAmount)}</td>
+          </tr>
+        `).join('');
+
+    const creditsSectionHtml = credits.length === 0 ? '' : `
+      <div class="cj-section">
+        <div class="cj-section-head">
+          <h2>Resumen de Créditos y Plan Separe</h2>
+          <span>${credits.length} registro(s)</span>
+        </div>
+        <table class="cj-table">
+          <thead>
+            <tr>
+              <th>Código</th>
+              <th>Modalidad</th>
+              <th>Vencimiento</th>
+              <th>Estado</th>
+              <th class="cj-right">Total Otorgado</th>
+              <th class="cj-right">Saldo Pendiente</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${credits.map(cc => {
+              const isSepare = cc.operationType === 'Plan Separe' || String(cc.id || '').startsWith('SEP-');
+              const bal = Math.max(0, Number(cc.currentBalance) || 0);
+              return `
+                <tr>
+                  <td class="cj-mono">${this.escapeHtml(cc.id || '---')}</td>
+                  <td>${this.escapeHtml(isSepare ? 'Plan Separe' : 'Crédito Directo')}</td>
+                  <td>${this.escapeHtml(cc.dueDate || 'Sin fecha')}</td>
+                  <td><span class="cj-badge ${bal <= 0 ? 'cj-badge-emerald' : 'cj-badge-amber'}">${this.escapeHtml(cc.status || (bal <= 0 ? 'Saldado' : 'Pendiente'))}</span></td>
+                  <td class="cj-right">${this.formatCurrency(Number(cc.totalGranted) || 0)}</td>
+                  <td class="cj-right ${bal > 0 ? 'cj-debt-val' : 'cj-paid-val'}">${this.formatCurrency(bal)}</td>
+                </tr>
+              `;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+
+    const html = `<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <title>${this.escapeHtml(fileTitle)}</title>
+  <style>
+    @page { size: letter; margin: 12mm 14mm; }
+    * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; box-sizing: border-box; }
+    body { margin: 0; padding: 0; font-family: 'Segoe UI', 'Helvetica Neue', Arial, sans-serif; color: #0f172a; background: #ffffff; font-size: 11.5px; line-height: 1.42; }
+    .cj-sheet { max-width: 780px; margin: 0 auto; }
+    .cj-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding-bottom: 14px; border-bottom: 2.5px solid #b45309; }
+    .cj-brand { display: flex; align-items: center; gap: 12px; }
+    .cj-logo { max-height: 54px; max-width: 140px; object-fit: contain; border-radius: 6px; }
+    .cj-monogram { width: 48px; height: 48px; border-radius: 12px; background: linear-gradient(135deg, #0f172a, #1e293b); color: #fbbf24; font-family: Georgia, serif; font-weight: 800; font-size: 19px; display: flex; align-items: center; justify-content: center; letter-spacing: 1px; border: 1.5px solid #d97706; flex-shrink: 0; }
+    .cj-store-name { font-family: Georgia, serif; font-size: 20px; font-weight: 800; letter-spacing: 0.5px; color: #0f172a; line-height: 1.15; }
+    .cj-legal { font-size: 11px; font-weight: 700; color: #92400e; margin-top: 2px; }
+    .cj-meta { font-size: 10px; color: #475569; margin-top: 3px; }
+    .cj-doc-box { text-align: right; background: #fffbeb; border: 1px solid #fde68a; border-radius: 10px; padding: 8px 12px; flex-shrink: 0; }
+    .cj-doc-title { font-size: 12.5px; font-weight: 800; color: #92400e; letter-spacing: 0.4px; text-transform: uppercase; }
+    .cj-doc-sub { font-size: 10px; color: #475569; margin-top: 3px; }
+    .cj-client-card { margin-top: 14px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px 14px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 14px; }
+    .cj-field-label { font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.4px; color: #64748b; font-weight: 700; }
+    .cj-field-val { font-size: 11.5px; font-weight: 700; color: #0f172a; margin-top: 1px; word-break: break-word; }
+    .cj-kpis { margin-top: 12px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+    .cj-kpi { border: 1px solid #e2e8f0; border-radius: 10px; padding: 9px 11px; background: #ffffff; }
+    .cj-kpi-paid { background: #ecfdf5; border-color: #a7f3d0; }
+    .cj-kpi-debt { background: #fff1f2; border-color: #fecdd3; }
+    .cj-kpi-label { font-size: 9.5px; font-weight: 700; color: #64748b; text-transform: uppercase; }
+    .cj-kpi-val { font-size: 14px; font-weight: 800; color: #0f172a; margin-top: 3px; }
+    .cj-kpi-paid .cj-kpi-label, .cj-kpi-paid .cj-kpi-val { color: #047857; }
+    .cj-kpi-debt .cj-kpi-label, .cj-kpi-debt .cj-kpi-val { color: #be123c; }
+    .cj-section { margin-top: 16px; }
+    .cj-section-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }
+    .cj-section-head h2 { margin: 0; font-size: 12.5px; font-weight: 800; color: #0f172a; text-transform: uppercase; letter-spacing: 0.3px; }
+    .cj-section-head span { font-size: 10px; font-weight: 700; color: #64748b; }
+    .cj-table { width: 100%; border-collapse: collapse; border: 1px solid #cbd5e1; border-radius: 8px; overflow: hidden; }
+    .cj-table thead { display: table-header-group; }
+    .cj-table th { background: #0f172a; color: #f8fafc; font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.35px; padding: 7px 8px; text-align: left; font-weight: 700; }
+    .cj-table td { padding: 7px 8px; border-bottom: 1px solid #e2e8f0; vertical-align: top; font-size: 10.8px; }
+    .cj-table tbody tr:nth-child(even) { background: #f8fafc; }
+    .cj-table tr { break-inside: avoid; page-break-inside: avoid; }
+    .cj-table tfoot td { background: #ecfdf5; font-weight: 800; color: #065f46; border-top: 2px solid #10b981; padding: 8px; font-size: 11.5px; }
+    .cj-num { width: 26px; text-align: center; color: #64748b; font-weight: 700; }
+    .cj-nowrap { white-space: nowrap; }
+    .cj-right { text-align: right; }
+    .cj-mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-weight: 700; color: #3730a3; }
+    .cj-date { font-weight: 700; color: #0f172a; }
+    .cj-detail { font-weight: 600; color: #0f172a; }
+    .cj-sub { font-size: 9.5px; color: #64748b; margin-top: 1px; }
+    .cj-amount { text-align: right; white-space: nowrap; font-weight: 800; color: #059669; }
+    .cj-paid-val { font-weight: 800; color: #059669; }
+    .cj-debt-val { font-weight: 800; color: #be123c; }
+    .cj-empty { text-align: center; padding: 18px 10px !important; color: #64748b; font-style: italic; }
+    .cj-badge { display: inline-block; padding: 2px 6px; border-radius: 999px; font-size: 9.3px; font-weight: 700; }
+    .cj-badge-emerald { background: #d1fae5; color: #065f46; }
+    .cj-badge-indigo { background: #e0e7ff; color: #3730a3; }
+    .cj-badge-violet { background: #ede9fe; color: #5b21b6; }
+    .cj-badge-amber { background: #fef3c7; color: #92400e; }
+    .cj-badge-danger { background: #fee2e2; color: #991b1b; }
+    .cj-footer { margin-top: 18px; padding-top: 10px; border-top: 1px dashed #cbd5e1; display: flex; justify-content: space-between; font-size: 9.5px; color: #64748b; }
+  </style>
+</head>
+<body>
+  <div class="cj-sheet">
+    <div class="cj-header">
+      <div class="cj-brand">
+        ${logoHtml}
+        <div>
+          <div class="cj-store-name">${storeName}</div>
+          <div class="cj-legal">${legalName}</div>
+          <div class="cj-meta">
+            ${taxId ? `NIT ${taxId}` : ''}${taxId && addressLine ? ' · ' : ''}${addressLine}
+            ${(phone || email) ? `<br>${phone ? `Cel: ${phone}` : ''}${phone && email ? ' · ' : ''}${email}` : ''}
+          </div>
+        </div>
+      </div>
+      <div class="cj-doc-box">
+        <div class="cj-doc-title">Historial de Abonos y Pagos</div>
+        <div class="cj-doc-sub">Cliente: <b>${this.escapeHtml(cust.id)}</b></div>
+        <div class="cj-doc-sub">Emisión: ${this.escapeHtml(issuedDate)} ${this.escapeHtml(issuedTime)}</div>
+      </div>
+    </div>
+
+    <div class="cj-client-card">
+      <div>
+        <div class="cj-field-label">Cliente</div>
+        <div class="cj-field-val">${this.escapeHtml(cust.name || '---')}</div>
+      </div>
+      <div>
+        <div class="cj-field-label">Documento</div>
+        <div class="cj-field-val">${docType} ${this.escapeHtml(cust.document || '---')}</div>
+      </div>
+      <div>
+        <div class="cj-field-label">Teléfono</div>
+        <div class="cj-field-val">${this.escapeHtml(cust.phone || '---')}</div>
+      </div>
+      <div>
+        <div class="cj-field-label">Dirección</div>
+        <div class="cj-field-val">${this.escapeHtml(cust.address || '---')}</div>
+      </div>
+      <div>
+        <div class="cj-field-label">Email</div>
+        <div class="cj-field-val">${this.escapeHtml(cust.email || '---')}</div>
+      </div>
+      <div>
+        <div class="cj-field-label">Estado de Cuenta</div>
+        <div class="cj-field-val">${currentDebt > 0 ? 'Con Saldo Pendiente' : 'Al Día'} (${this.escapeHtml(cust.status || 'Active')})</div>
+      </div>
+    </div>
+
+    <div class="cj-kpis">
+      <div class="cj-kpi">
+        <div class="cj-kpi-label">Total Facturado</div>
+        <div class="cj-kpi-val">${this.formatCurrency(totalBilled)}</div>
+      </div>
+      <div class="cj-kpi cj-kpi-paid">
+        <div class="cj-kpi-label">Total Pagado / Abonado</div>
+        <div class="cj-kpi-val">${this.formatCurrency(totalPaid)}</div>
+      </div>
+      <div class="cj-kpi ${currentDebt > 0 ? 'cj-kpi-debt' : 'cj-kpi-paid'}">
+        <div class="cj-kpi-label">Saldo Pendiente</div>
+        <div class="cj-kpi-val">${this.formatCurrency(currentDebt)}</div>
+      </div>
+      <div class="cj-kpi">
+        <div class="cj-kpi-label">Cupo Disponible</div>
+        <div class="cj-kpi-val">${this.formatCurrency(availableCredit)}</div>
+        <div class="cj-sub">Límite: ${this.formatCurrency(creditLimit)}</div>
+      </div>
+    </div>
+
+    <div class="cj-section">
+      <div class="cj-section-head">
+        <h2>Detalle Cronológico de Pagos y Abonos</h2>
+        <span>${paymentRows.length} pago(s) registrado(s)</span>
+      </div>
+      <table class="cj-table">
+        <thead>
+          <tr>
+            <th style="text-align:center;">#</th>
+            <th>Fecha &amp; Hora</th>
+            <th>Tipo</th>
+            <th>Comprobante</th>
+            <th>Detalle / Método de Pago</th>
+            <th class="cj-right">Valor Pagado</th>
+          </tr>
+        </thead>
+        <tbody>${paymentRowsHtml}</tbody>
+        <tfoot>
+          <tr>
+            <td colspan="5" class="cj-right">TOTAL PAGADO / ABONADO POR EL CLIENTE:</td>
+            <td class="cj-right">${this.formatCurrency(totalPaid)}</td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+
+    ${creditsSectionHtml}
+
+    <div class="cj-footer">
+      <span>Generado por ${storeName} · ${legalName}</span>
+      <span>Emitido por: ${issuedBy} · ${this.escapeHtml(issuedDate)} ${this.escapeHtml(issuedTime)}</span>
+    </div>
+  </div>
+</body>
+</html>`;
+
+    return { html, filename: fileTitle, report };
+  }
+
+  async exportCustomerPaymentsPdf(customerIdentifier) {
+    const built = this.buildCustomerPaymentsPdfHtml(customerIdentifier);
+    if (!built) {
+      this.showToast('No se encontró el cliente para exportar su historial.', 'warning');
+      return false;
+    }
+
+    if (typeof document === 'undefined' || typeof document.createElement !== 'function' || !document.body) {
+      return built;
+    }
+
+    let printIframe = document.getElementById('customer-pdf-print-iframe');
+    if (!printIframe) {
+      printIframe = document.createElement('iframe');
+      printIframe.id = 'customer-pdf-print-iframe';
+      printIframe.setAttribute('aria-hidden', 'true');
+      document.body.appendChild(printIframe);
+    }
+    printIframe.setAttribute('style', 'position:fixed; right:-9999px; bottom:-9999px; width:820px; height:1000px; border:0; opacity:0; pointer-events:none;');
+
+    const doc = printIframe.contentDocument || printIframe.contentWindow?.document;
+    if (!doc) {
+      this.showToast('No se pudo preparar la vista de exportación PDF.', 'danger');
+      return false;
+    }
+
+    doc.open();
+    doc.write(built.html);
+    doc.close();
+
+    const prevTitle = document.title;
+    try {
+      const pendingImages = Array.from(doc.images || []).filter(image => !image.complete);
+      if (pendingImages.length) {
+        const imageWait = pendingImages.some(image => String(image.src || '').includes('/api/branding/logo?')) ? 15000 : 750;
+        await Promise.race([
+          Promise.allSettled(pendingImages.map(image => image.decode())),
+          new Promise(resolve => setTimeout(resolve, imageWait))
+        ]);
+      }
+      document.title = built.filename;
+      printIframe.contentWindow.focus();
+      printIframe.contentWindow.print();
+      this.showToast('Historial listo: selecciona "Guardar como PDF" en la ventana de impresión.', 'success');
+      return true;
+    } catch (err) {
+      console.warn('Customer PDF iframe print failed, falling back to window.print():', err);
+      window.print();
+      return true;
+    } finally {
+      document.title = prevTitle;
+    }
   }
 
   openCustomerMovementsModal(customerId, filter = 'all') {

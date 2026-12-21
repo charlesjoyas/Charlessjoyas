@@ -14,7 +14,10 @@ test('renderCustomersTable includes Movimientos button for every customer regard
   const html = els['customers-tbody'].innerHTML;
   assert.match(html, /openCustomerMovementsModal\('CLI-001'\)/);
   assert.match(html, /openCustomerMovementsModal\('CLI-002'\)/);
+  assert.match(html, /exportCustomerPaymentsPdf\('CLI-001'\)/);
+  assert.match(html, /exportCustomerPaymentsPdf\('CLI-002'\)/);
   assert.match(html, /Movimientos/);
+  assert.match(html, /PDF Abonos/);
 });
 
 test('getCustomerMovementsReport aggregates independent sales, separe deposits, mixed payments, and abonosVentas without cross-customer leaks', () => {
@@ -193,4 +196,40 @@ test('getCustomerMovementsReport matches legacy abonos by invoiceId and sorts sa
   assert.equal(report.movements.length, 2);
   assert.equal(report.movements[0].reference, 'AB-V-301');
   assert.equal(report.movements[1].reference, 'TX-301');
+});
+
+test('buildCustomerPaymentsPdfHtml renders Charles Joyas header, escaped customer data, payments table, and credit summary', () => {
+  const { app } = browserHarness();
+  app.data.store = {
+    name: 'Charles Joyas',
+    legalName: 'Inversiones Charles Joyas S.A.S',
+    taxId: '901838998-0',
+    address: 'Carrera 53 # 47 - 21',
+    phone: '323 491 3454'
+  };
+  app.data.customers = [
+    { id: 'CLI-001', name: 'María <script>alert(1)</script> López', docType: 'CC', document: '123456', phone: '3001234567', creditLimit: 1500000, creditBalance: 300000, status: 'Active' }
+  ];
+  app.data.customerCredits = [
+    { id: 'SEP-001', txId: 'TX-401', customer: 'María <script>alert(1)</script> López', operationType: 'Plan Separe', totalGranted: 800000, currentBalance: 300000, dueDate: '2026-12-30', status: 'Plan Separe' }
+  ];
+  app.data.recentTransactions = [
+    { id: 'TX-401', timestamp: 1000, date: '05/12/2026', customer: 'María <script>alert(1)</script> López', paymentMethod: 'Plan Separe', total: 800000, separeAbono: 200000, status: 'completed' }
+  ];
+  app.data.abonosVentas = [
+    { id: 'AB-V-401', timestamp: 2000, date: '2026-12-12', customer: 'María <script>alert(1)</script> López', creditId: 'SEP-001', invoiceId: 'TX-401', amount: 300000, method: 'Transferencia', targetAccount: 'CUENTA CHARLES JOYAS SAS', status: 'Confirmado' }
+  ];
+
+  const built = app.buildCustomerPaymentsPdfHtml('CLI-001');
+  assert.ok(built);
+  assert.match(built.filename, /^Historial_Abonos_Maria_.*_Charles_Joyas_/);
+  assert.match(built.html, /Charles Joyas/);
+  assert.match(built.html, /Inversiones Charles Joyas S\.A\.S/);
+  assert.match(built.html, /901838998-0/);
+  assert.match(built.html, /AB-V-401/);
+  assert.match(built.html, /TX-401/);
+  assert.match(built.html, /SEP-001/);
+  assert.match(built.html, /TOTAL PAGADO \/ ABONADO POR EL CLIENTE:/);
+  assert.doesNotMatch(built.html, /<script>alert\(1\)<\/script>/);
+  assert.match(built.html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
 });
