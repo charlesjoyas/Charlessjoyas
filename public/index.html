@@ -5363,6 +5363,81 @@
     </div>
   </div>
 
+  <!-- MODAL: HISTORIAL DE MOVIMIENTOS Y PAGOS POR CLIENTE -->
+  <div class="modal-backdrop" id="customer-movements-modal">
+    <div class="modal-card" style="max-width: 940px; width: 95%;">
+      <div class="modal-header">
+        <div style="display:flex; align-items:center; gap:0.75rem;">
+          <div style="width:40px; height:40px; border-radius:var(--radius-md); background:rgba(16,185,129,0.14); color:#10B981; display:flex; align-items:center; justify-content:center; font-size:1.2rem;">📋</div>
+          <div>
+            <h3 class="modal-title" id="cust-mov-modal-title">Movimientos del Cliente</h3>
+            <p class="modal-subtitle" id="cust-mov-modal-subtitle">Historial independiente de compras, pagos realizados y abonos a cartera.</p>
+          </div>
+        </div>
+        <button class="modal-close-btn" onclick="app.closeModal('customer-movements-modal')">&times;</button>
+      </div>
+      <div class="modal-body" style="padding:1.25rem;">
+        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap:0.75rem; margin-bottom:1.1rem;">
+          <div style="background:var(--canvas-bg); border:1px solid var(--border-color); padding:0.75rem 1rem; border-radius:var(--radius-md);">
+            <div style="font-size:0.75rem; color:var(--text-muted); font-weight:600;">Total Comprado / Facturado:</div>
+            <div id="cust-mov-total-billed" style="font-size:1.15rem; font-weight:800; color:var(--text-main); margin-top:2px;">$ 0</div>
+          </div>
+          <div style="background:rgba(16,185,129,0.06); border:1px solid rgba(16,185,129,0.25); padding:0.75rem 1rem; border-radius:var(--radius-md);">
+            <div style="font-size:0.75rem; color:var(--emerald-text, #10B981); font-weight:600;">Total Pagado / Abonado:</div>
+            <div id="cust-mov-total-paid" style="font-size:1.15rem; font-weight:800; color:var(--emerald-text, #10B981); margin-top:2px;">$ 0</div>
+          </div>
+          <div style="background:rgba(225,29,72,0.06); border:1px solid rgba(225,29,72,0.22); padding:0.75rem 1rem; border-radius:var(--radius-md);">
+            <div style="font-size:0.75rem; color:var(--rose-text, #e11d48); font-weight:600;">Deuda Actual:</div>
+            <div id="cust-mov-pending-balance" style="font-size:1.15rem; font-weight:800; color:var(--rose-text, #e11d48); margin-top:2px;">$ 0</div>
+          </div>
+          <div style="background:var(--canvas-bg); border:1px solid var(--border-color); padding:0.75rem 1rem; border-radius:var(--radius-md);">
+            <div style="font-size:0.75rem; color:var(--text-muted); font-weight:600;">Cupo Disponible:</div>
+            <div id="cust-mov-available-credit" style="font-size:1.15rem; font-weight:800; color:var(--primary-indigo); margin-top:2px;">$ 0</div>
+          </div>
+        </div>
+
+        <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.85rem;">
+          <div style="display:flex; align-items:center; gap:0.45rem; flex-wrap:wrap;">
+            <button type="button" id="cust-mov-tab-all" class="btn btn-primary text-xs" style="padding:5px 11px; font-weight:700;" onclick="app.setCustomerMovementsFilter('all')">
+              📋 Todos (<span id="cust-mov-count-all">0</span>)
+            </button>
+            <button type="button" id="cust-mov-tab-payments" class="btn btn-secondary text-xs" style="padding:5px 11px; font-weight:700;" onclick="app.setCustomerMovementsFilter('payments')">
+              💵 Pagos y Abonos (<span id="cust-mov-count-payments">0</span>)
+            </button>
+            <button type="button" id="cust-mov-tab-sales" class="btn btn-secondary text-xs" style="padding:5px 11px; font-weight:700;" onclick="app.setCustomerMovementsFilter('sales')">
+              🧾 Facturas y Créditos (<span id="cust-mov-count-sales">0</span>)
+            </button>
+          </div>
+          <span class="text-xs" style="color:var(--text-muted);">Ordenado del movimiento más reciente al más antiguo</span>
+        </div>
+
+        <div class="table-container" style="max-height: 360px; overflow-y:auto; border:1px solid var(--border-color); border-radius:var(--radius-md);">
+          <table class="data-table" style="font-size:0.82rem; margin:0;">
+            <thead>
+              <tr>
+                <th style="padding:8px 10px;">Fecha &amp; Hora</th>
+                <th style="padding:8px 10px;">Tipo</th>
+                <th style="padding:8px 10px;">Comprobante</th>
+                <th style="padding:8px 10px;">Detalle / Referencia</th>
+                <th style="padding:8px 10px;">Método / Cuenta</th>
+                <th style="padding:8px 10px; text-align:right;">Facturado</th>
+                <th style="padding:8px 10px; text-align:right;">Pagado</th>
+                <th style="padding:8px 10px; text-align:center;">Acción</th>
+              </tr>
+            </thead>
+            <tbody id="cust-mov-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="modal-footer" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; padding:1rem 1.25rem; border-top:1px solid var(--border-color);">
+        <button type="button" class="btn btn-secondary text-xs" onclick="app.closeModal('customer-movements-modal')">Cerrar</button>
+        <button type="button" id="cust-mov-abono-btn" class="btn btn-primary text-xs" style="display:none; align-items:center; gap:6px; font-weight:700;">
+          <span>💳 Registrar Abono a este Cliente</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
   <!-- EDIT SUPPLIER MODAL (EDITAR PROVEEDOR) -->
   <div class="modal-backdrop" id="edit-supplier-modal">
     <div class="modal-card" style="max-width: 620px; border-radius: 20px;">
@@ -6041,7 +6116,7 @@
   <script src="js/safety.js?v=137" defer></script>
   <script src="js/ledger.js?v=2" defer></script>
   <script src="js/reconciliation.js?v=1" defer></script>
-  <script src="js/app.js?v=149" defer></script>
+  <script src="js/app.js?v=150" defer></script>
   <script src="js/chain-lots.js?v=121" defer></script>
   <script src="js/scrap-gold.js?v=132" defer></script>
   <script src="js/push-notifications.js?v=1" defer></script>

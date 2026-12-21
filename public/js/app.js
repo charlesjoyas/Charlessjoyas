@@ -1163,6 +1163,10 @@ class NexusApp {
     if (this.currentSubView === 'inf_radar_stock') this.renderRadarStock();
     if (this.currentSubView === 'rep_compras') this.renderRepCompras();
     if (this.currentSubView === 'rep_finanzas') this.renderRepFinanzas();
+    const custMovModal = document.getElementById('customer-movements-modal');
+    if (this._currentCustomerMovementsId && custMovModal?.classList?.contains('open')) {
+      this.renderCustomerMovementsModal();
+    }
     // Only rebuild Chart.js instances when the dashboard is visible — avoids
     // destroying/recreating 4 charts on every CRUD operation in other modules.
     if (typeof this.initCharts === 'function' && this.currentSubView === 'inicio') this.initCharts();
@@ -6534,11 +6538,12 @@ class NexusApp {
       const crmBtn = (canCrm && c.phone && String(c.phone).replace(/\D/g, '').length >= 7)
         ? `<button type="button" class="btn btn-secondary text-xs" style="padding:3px 8px;" onclick="app.openCustomerInCrm('${this.escapeHtml(c.id)}')" title="Abrir chat en CRM">💬 CRM</button>`
         : '';
+      const movBtn = `<button type="button" class="btn btn-secondary text-xs" style="padding:3px 9px; font-weight:600;" onclick="app.openCustomerMovementsModal('${this.escapeJsAttr(c.id)}')" title="Ver movimientos y pagos del cliente">📋 Movimientos</button>`;
       const abonoBtn = c.creditBalance > 0 ? `<button class="btn btn-primary text-xs" style="padding:3px 10px;" onclick="app.openAbonoModalByEntity('customer', '${this.escapeHtml(c.id)}')">💳 Abonar</button>` : '';
       const editBtn = canEditCust ? `<button class="btn-action-edit" onclick="app.openEditCustomerModal('${this.escapeHtml(c.id)}')">Editar</button>` : '';
       const deleteBtn = canDeleteCust ? `<button class="btn-action-delete" onclick="app.deleteCustomer('${this.escapeHtml(c.id)}')">Eliminar</button>` : '';
 
-      const actions = `${crmBtn}${abonoBtn}${editBtn}${deleteBtn}`;
+      const actions = `${crmBtn}${movBtn}${abonoBtn}${editBtn}${deleteBtn}`;
       const actionHtml = actions ? `<div class="action-btn-group">${actions}</div>` : `<span class="badge badge-inactive" style="font-size:0.72rem;">Solo Lectura</span>`;
 
       const paymentBadges = (c.allowedPaymentMethods || ['Efectivo', 'Transferencia', 'Crédito', 'Plan Separe']).map(m => {
@@ -6579,6 +6584,376 @@ class NexusApp {
         </tr>
       `;
     }).join('');
+  }
+
+  getCustomerMovementsReport(customerIdentifier) {
+    const customers = this.data.customers || [];
+    const targetRaw = String(customerIdentifier || '').trim();
+    const targetNorm = targetRaw.toLowerCase();
+    const cust = customers.find(c =>
+      c && (c.id === targetRaw || (c.name && String(c.name).trim().toLowerCase() === targetNorm))
+    );
+    if (!cust) return null;
+
+    const custNameNorm = String(cust.name || '').trim().toLowerCase();
+    const matchesCustomer = rec => {
+      if (!rec) return false;
+      if (rec.customerId) return rec.customerId === cust.id;
+      return Boolean(custNameNorm && rec.customer && String(rec.customer).trim().toLowerCase() === custNameNorm);
+    };
+
+    const isInactiveStatus = status => (
+      typeof NexusLedger !== 'undefined'
+        ? NexusLedger.inactive(status)
+        : /^(reversad[ao]|anulad[ao]|cancelled|cancelado)$/i.test(status || '')
+    );
+
+    const isDebtMethod = method => (
+      typeof NexusLedger !== 'undefined'
+        ? NexusLedger.debt(method)
+        : (/separe/i.test(method || '') || (/cr[eé]dito/i.test(method || '') && !/tarjeta|d[eé]bito|card/i.test(method || '')))
+    );
+
+    const getSalePaidParts = tx => {
+      if (typeof NexusLedger !== 'undefined') return NexusLedger.saleParts(tx, this.data);
+      if (Array.isArray(tx.mixedPayments) && tx.mixedPayments.length) {
+        return tx.mixedPayments.filter(p => !isDebtMethod(p.method)).map(p => ({ amount: Number(p.amount) || 0, method: p.method }));
+      }
+      if (/separe/i.test(tx.paymentMethod || '')) return [{ amount: Number(tx.separeAbono) || 0, method: 'Efectivo' }];
+      if (isDebtMethod(tx.paymentMethod)) return [];
+      return [{ amount: Number(tx.total) || 0, method: tx.paymentMethod || 'Efectivo' }];
+    };
+
+    const parseSortTime = rec => {
+      const ts = Number(rec?.timestamp);
+      if (Number.isFinite(ts) && ts > 0) return ts;
+      const d = this.parseDateSafe ? this.parseDateSafe(rec?.isoDate || rec?.date) : null;
+      if (!d) return 0;
+      const timeStr = String(rec?.time || '').trim();
+      const tm = timeStr.match(/(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(a\.?\s*m\.?|p\.?\s*m\.?)?/i);
+      if (tm) {
+        let hh = parseInt(tm[1], 10);
+        const mm = parseInt(tm[2], 10) || 0;
+        const ss = parseInt(tm[3], 10) || 0;
+        const meridiem = (tm[4] || '').toLowerCase().replace(/[\s.]/g, '');
+        if (meridiem === 'pm' && hh < 12) hh += 12;
+        if (meridiem === 'am' && hh === 12) hh = 0;
+        d.setHours(hh, mm, ss, 0);
+      }
+      return d.getTime();
+    };
+
+    const custCredits = (this.data.customerCredits || []).filter(cc =>
+      cc && cc.status !== 'Anulado' && cc.status !== 'Anulada' && matchesCustomer(cc)
+    );
+    const creditIds = new Set(custCredits.map(cc => cc.id).filter(Boolean));
+    const linkedTxIds = new Set();
+    custCredits.forEach(cc => {
+      if (cc.txId) linkedTxIds.add(cc.txId);
+      if (Array.isArray(cc.mergedTxIds)) cc.mergedTxIds.forEach(id => { if (id) linkedTxIds.add(id); });
+    });
+
+    const seenTxIds = new Set();
+    const sales = (this.data.recentTransactions || []).filter(tx => {
+      if (!tx) return false;
+      if (!matchesCustomer(tx) && !(tx.id && linkedTxIds.has(tx.id))) return false;
+      if (tx.id && seenTxIds.has(tx.id)) return false;
+      if (tx.id) seenTxIds.add(tx.id);
+      return true;
+    });
+
+    const abonos = (this.data.abonosVentas || []).filter(ab =>
+      ab && (matchesCustomer(ab) || (ab.creditId && creditIds.has(ab.creditId)) || (ab.invoiceId && seenTxIds.has(ab.invoiceId)))
+    );
+
+    const movements = [];
+    let totalBilled = 0;
+    let totalPaid = 0;
+
+    sales.forEach(tx => {
+      const voided = isInactiveStatus(tx.status);
+      const rawTotal = Number(tx.total) || 0;
+      const parts = voided ? [] : getSalePaidParts(tx);
+      const paidAtSale = Math.round(parts.reduce((s, p) => s + (Number(p.amount) || 0), 0) * 100) / 100;
+      const billedAmount = voided ? 0 : rawTotal;
+      const isSepare = /separe/i.test(tx.paymentMethod || '');
+      const isCredit = !isSepare && isDebtMethod(tx.paymentMethod || '');
+
+      totalBilled += billedAmount;
+      totalPaid += paidAtSale;
+
+      let typeLabel = 'Venta Contado';
+      let badgeTone = 'emerald';
+      if (voided) {
+        typeLabel = 'Venta Reversada';
+        badgeTone = 'danger';
+      } else if (isSepare) {
+        typeLabel = 'Plan Separe';
+        badgeTone = 'violet';
+      } else if (isCredit) {
+        typeLabel = 'Venta a Crédito';
+        badgeTone = 'amber';
+      }
+
+      const items = Array.isArray(tx.items) ? tx.items : [];
+      const itemsText = items.length > 0
+        ? items.slice(0, 2).map(i => `${i.name || i.sku || 'Artículo'}`).join(', ') + (items.length > 2 ? ` (+${items.length - 2})` : '')
+        : (tx.type || 'Venta POS');
+
+      let methodText = tx.paymentMethod || 'Efectivo';
+      if (Array.isArray(tx.mixedPayments) && tx.mixedPayments.length > 0) {
+        methodText = tx.mixedPayments.map(mp => `${mp.method || 'Pago'}: ${this.formatCurrency(mp.amount || 0)}`).join(' · ');
+      } else if (tx.targetAccount) {
+        methodText += ` · ${tx.targetAccount}`;
+      }
+
+      const filterTags = ['all', 'sales'];
+      if (!voided && paidAtSale > 0) filterTags.push('payments');
+
+      movements.push({
+        id: tx.id || 'TX',
+        kind: 'sale',
+        filterTags,
+        sortTime: parseSortTime(tx),
+        date: tx.date || (tx.isoDate ? String(tx.isoDate).slice(0, 10) : '---'),
+        time: tx.time || '',
+        typeLabel,
+        badgeTone,
+        reference: tx.id || '---',
+        detail: voided ? `${itemsText} · Anulada/Reversada (${this.formatCurrency(rawTotal)})` : itemsText,
+        method: methodText,
+        billedAmount,
+        paidAmount: paidAtSale,
+        voided,
+        receiptTxId: tx.id || null
+      });
+    });
+
+    abonos.forEach(ab => {
+      const voided = isInactiveStatus(ab.status);
+      const paidAmount = voided ? 0 : (Number(ab.amount) || 0);
+      totalPaid += paidAmount;
+
+      const allocs = Array.isArray(ab.allocations) && ab.allocations.length > 0 ? ab.allocations : null;
+      const allocRef = allocs
+        ? allocs.map(a => a.invoiceId || a.creditId || a.openingCreditId).filter(Boolean).filter((v, idx, arr) => arr.indexOf(v) === idx).join(', ')
+        : [ab.invoiceId, ab.creditId].filter(Boolean).filter((v, idx, arr) => arr.indexOf(v) === idx).join(' · ');
+
+      const refundedAmt = Number(ab.refundedAmount) || 0;
+      const detailParts = [`Abono cartera${ab.cashier ? ` · ${ab.cashier}` : ''}`];
+      if (allocRef) detailParts.push(`Ref: ${allocRef}`);
+      if (!voided && refundedAmt > 0) detailParts.push(`Reembolso parcial: ${this.formatCurrency(refundedAmt)}`);
+      if (voided) detailParts.push('Reversado/Anulado');
+
+      const methodText = `${ab.method || 'Efectivo'}${ab.targetAccount ? ` · ${ab.targetAccount}` : ''}`;
+      const filterTags = ['all'];
+      if (!voided && paidAmount > 0) filterTags.push('payments');
+
+      movements.push({
+        id: ab.id || 'AB-V',
+        kind: 'payment',
+        filterTags,
+        sortTime: parseSortTime(ab),
+        date: ab.date ? String(ab.date).slice(0, 10) : '---',
+        time: ab.time || '',
+        typeLabel: voided ? 'Abono Reversado' : 'Abono a Cartera',
+        badgeTone: voided ? 'danger' : 'indigo',
+        reference: ab.id || '---',
+        detail: detailParts.join(' · '),
+        method: methodText,
+        billedAmount: 0,
+        paidAmount,
+        voided,
+        receiptTxId: null
+      });
+    });
+
+    custCredits.forEach(cc => {
+      const links = [cc.txId, ...(Array.isArray(cc.mergedTxIds) ? cc.mergedTxIds : [])].filter(Boolean);
+      const hasLinkedSale = links.some(txId => seenTxIds.has(txId));
+      if (hasLinkedSale) return;
+
+      const granted = Number(cc.totalGranted) || 0;
+      const balance = Number(cc.currentBalance) || 0;
+      totalBilled += granted;
+      const isSepare = cc.operationType === 'Plan Separe' || String(cc.id || '').startsWith('SEP-');
+
+      movements.push({
+        id: cc.id || 'CC',
+        kind: 'credit',
+        filterTags: ['all', 'sales'],
+        sortTime: parseSortTime({ timestamp: cc.timestamp, isoDate: cc.isoDate, date: cc.date || cc.createdDate || cc.dueDate, time: cc.time }),
+        date: cc.date || cc.createdDate || cc.dueDate || '---',
+        time: '',
+        typeLabel: isSepare ? 'Plan Separe' : 'Crédito Directo',
+        badgeTone: isSepare ? 'violet' : 'amber',
+        reference: cc.id || '---',
+        detail: `Vence: ${cc.dueDate || 'Sin fecha'} · Saldo actual: ${this.formatCurrency(balance)} (${cc.status || 'Al Día'})`,
+        method: isSepare ? 'Plan Separe' : 'Crédito',
+        billedAmount: granted,
+        paidAmount: 0,
+        voided: false,
+        receiptTxId: null
+      });
+    });
+
+    movements.sort((a, b) => (b.sortTime || 0) - (a.sortTime || 0) || String(b.date || '').localeCompare(String(a.date || '')));
+
+    const currentDebt = Math.max(0, Number(cust.creditBalance) || 0);
+    const creditLimit = Math.max(0, Number(cust.creditLimit) || 0);
+    const availableCredit = Math.max(0, creditLimit - currentDebt);
+
+    return {
+      customer: cust,
+      totalBilled: Math.round(totalBilled * 100) / 100,
+      totalPaid: Math.round(totalPaid * 100) / 100,
+      currentDebt: Math.round(currentDebt * 100) / 100,
+      creditLimit: Math.round(creditLimit * 100) / 100,
+      availableCredit: Math.round(availableCredit * 100) / 100,
+      movements,
+      counts: {
+        all: movements.length,
+        payments: movements.filter(m => m.filterTags.includes('payments')).length,
+        sales: movements.filter(m => m.filterTags.includes('sales')).length
+      }
+    };
+  }
+
+  openCustomerMovementsModal(customerId, filter = 'all') {
+    this._currentCustomerMovementsId = customerId;
+    this._currentCustomerMovementsFilter = filter || 'all';
+    if (!this.renderCustomerMovementsModal()) {
+      this.showToast('No se encontró el cliente seleccionado.', 'warning');
+      return;
+    }
+    this.openModal('customer-movements-modal');
+  }
+
+  setCustomerMovementsFilter(filter) {
+    this._currentCustomerMovementsFilter = filter || 'all';
+    this.renderCustomerMovementsModal();
+  }
+
+  renderCustomerMovementsModal() {
+    const report = this.getCustomerMovementsReport(this._currentCustomerMovementsId);
+    if (!report) return false;
+
+    const { customer: cust, totalBilled, totalPaid, currentDebt, creditLimit, availableCredit, movements, counts } = report;
+    const filter = this._currentCustomerMovementsFilter || 'all';
+
+    const titleEl = document.getElementById('cust-mov-modal-title');
+    if (titleEl) titleEl.textContent = `Movimientos & Pagos: ${cust.name} (${cust.id})`;
+
+    const subEl = document.getElementById('cust-mov-modal-subtitle');
+    if (subEl) {
+      const docPart = cust.document ? `${cust.docType || 'CC'} ${cust.document}` : 'Sin documento';
+      const phonePart = cust.phone ? `Tel: ${cust.phone}` : 'Sin teléfono';
+      subEl.textContent = `${docPart} · ${phonePart} · Cupo máximo: ${this.formatCurrency(creditLimit)}`;
+    }
+
+    const billedEl = document.getElementById('cust-mov-total-billed');
+    if (billedEl) billedEl.textContent = this.formatCurrency(totalBilled);
+
+    const paidEl = document.getElementById('cust-mov-total-paid');
+    if (paidEl) paidEl.textContent = this.formatCurrency(totalPaid);
+
+    const debtEl = document.getElementById('cust-mov-pending-balance');
+    if (debtEl) {
+      debtEl.textContent = this.formatCurrency(currentDebt);
+      debtEl.style.color = currentDebt > 0 ? 'var(--rose-text, #e11d48)' : 'var(--emerald-text, #10B981)';
+    }
+
+    const availEl = document.getElementById('cust-mov-available-credit');
+    if (availEl) availEl.textContent = this.formatCurrency(availableCredit);
+
+    const countAllEl = document.getElementById('cust-mov-count-all');
+    const countPayEl = document.getElementById('cust-mov-count-payments');
+    const countSalesEl = document.getElementById('cust-mov-count-sales');
+    if (countAllEl) countAllEl.textContent = String(counts.all);
+    if (countPayEl) countPayEl.textContent = String(counts.payments);
+    if (countSalesEl) countSalesEl.textContent = String(counts.sales);
+
+    const tabMap = {
+      all: document.getElementById('cust-mov-tab-all'),
+      payments: document.getElementById('cust-mov-tab-payments'),
+      sales: document.getElementById('cust-mov-tab-sales')
+    };
+    Object.entries(tabMap).forEach(([key, btn]) => {
+      if (!btn) return;
+      if (key === filter) {
+        btn.classList.add('btn-primary');
+        btn.classList.remove('btn-secondary');
+      } else {
+        btn.classList.add('btn-secondary');
+        btn.classList.remove('btn-primary');
+      }
+    });
+
+    const filtered = movements.filter(m => m.filterTags.includes(filter));
+    const tbody = document.getElementById('cust-mov-tbody');
+    if (tbody) {
+      if (filtered.length === 0) {
+        const emptyTitle = filter === 'payments'
+          ? 'Este cliente aún no registra pagos ni abonos.'
+          : (filter === 'sales' ? 'Este cliente aún no registra facturas ni créditos.' : 'Este cliente aún no tiene movimientos registrados.');
+        tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding:2rem 1rem; color:var(--text-muted);"><div style="font-size:1.4rem; margin-bottom:0.35rem;">📭</div><div style="font-weight:700; color:var(--text-main);">${emptyTitle}</div><div style="font-size:0.8rem; margin-top:0.2rem;">Las ventas al cliente, planes separe y abonos a cartera aparecerán aquí cronológicamente.</div></td></tr>`;
+      } else {
+        const badgeStyles = {
+          emerald: 'background:rgba(16,185,129,0.14); color:#059669;',
+          indigo: 'background:rgba(99,102,241,0.14); color:#4F46E5;',
+          violet: 'background:rgba(139,92,246,0.14); color:#7C3AED;',
+          amber: 'background:rgba(245,158,11,0.15); color:#D97706;',
+          danger: 'background:rgba(239,68,68,0.14); color:#DC2626;'
+        };
+        tbody.innerHTML = filtered.map(m => {
+          const style = badgeStyles[m.badgeTone] || badgeStyles.indigo;
+          const rowOpacity = m.voided ? 'opacity:0.65;' : '';
+          const billedCell = m.billedAmount > 0
+            ? `<span style="font-weight:700; color:var(--text-main);">${this.formatCurrency(m.billedAmount)}</span>`
+            : `<span style="color:var(--text-muted);">—</span>`;
+          const paidCell = m.paidAmount > 0
+            ? `<span style="font-weight:800; color:var(--emerald-text, #10B981);">+${this.formatCurrency(m.paidAmount)}</span>`
+            : `<span style="color:var(--text-muted);">${m.voided ? '$ 0' : '—'}</span>`;
+          const actionCell = m.receiptTxId
+            ? `<button type="button" class="btn-action-edit" style="padding:3px 8px; font-size:0.72rem;" onclick="app.showPastReceiptModal('${this.escapeJsAttr(m.receiptTxId)}')" title="Ver recibo de venta">🧾 Recibo</button>`
+            : `<span style="color:var(--text-muted); font-size:0.75rem;">—</span>`;
+
+          return `
+            <tr style="${rowOpacity}">
+              <td style="padding:8px 10px; white-space:nowrap;">
+                <div style="font-weight:600; color:var(--text-main);">${this.escapeHtml(m.date)}</div>
+                ${m.time ? `<div style="font-size:0.72rem; color:var(--text-muted); font-family:monospace;">${this.escapeHtml(m.time)}</div>` : ''}
+              </td>
+              <td style="padding:8px 10px; white-space:nowrap;">
+                <span class="badge" style="${style} font-weight:700; font-size:0.7rem;">${this.escapeHtml(m.typeLabel)}</span>
+              </td>
+              <td style="padding:8px 10px; font-family:monospace; font-weight:700; color:var(--primary-indigo); white-space:nowrap;">${this.escapeHtml(m.reference)}</td>
+              <td style="padding:8px 10px; min-width:180px;">${this.escapeHtml(m.detail)}</td>
+              <td style="padding:8px 10px; font-size:0.78rem; color:var(--text-muted);">${this.escapeHtml(m.method)}</td>
+              <td style="padding:8px 10px; text-align:right; white-space:nowrap;">${billedCell}</td>
+              <td style="padding:8px 10px; text-align:right; white-space:nowrap;">${paidCell}</td>
+              <td style="padding:8px 10px; text-align:center; white-space:nowrap;">${actionCell}</td>
+            </tr>
+          `;
+        }).join('');
+      }
+    }
+
+    const abonoBtn = document.getElementById('cust-mov-abono-btn');
+    if (abonoBtn) {
+      const canPay = this.isAdminUser() || this.canPerformAction('create', 'customer_payment');
+      if (currentDebt > 0 && canPay) {
+        abonoBtn.style.display = 'inline-flex';
+        abonoBtn.onclick = () => {
+          this.closeModal('customer-movements-modal');
+          this.openAbonoModalByEntity('customer', cust.id);
+        };
+      } else {
+        abonoBtn.style.display = 'none';
+      }
+    }
+
+    return true;
   }
 
   exportCustomersExcel() {
