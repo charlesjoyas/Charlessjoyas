@@ -220,7 +220,8 @@ test('buildCustomerPaymentsPdfHtml renders Charles Joyas header, all movements w
     { id: 'TX-402', timestamp: 1500, date: '06/12/2026', customer: 'María <script>alert(1)</script> López', paymentMethod: 'Crédito', total: 150000, status: 'completed' }
   ];
   app.data.abonosVentas = [
-    { id: 'AB-V-401', timestamp: 2000, date: '2026-12-12', customer: 'María <script>alert(1)</script> López', creditId: 'SEP-001', invoiceId: 'TX-401', amount: 300000, method: 'Transferencia', targetAccount: 'CUENTA CHARLES JOYAS SAS', status: 'Confirmado' }
+    { id: 'AB-V-401', timestamp: 2000, date: '2026-12-12', customer: 'María <script>alert(1)</script> López', creditId: 'SEP-001', invoiceId: 'TX-401', amount: 300000, method: 'Transferencia', targetAccount: 'CUENTA CHARLES JOYAS SAS', status: 'Confirmado' },
+    { id: 'AB-V-6515a7a8-b802-4c61-a587-6c7c91e80d95-1', timestamp: 2500, date: '2026-12-20', customer: 'María <script>alert(1)</script> López', creditId: 'CC-001', invoiceId: 'TX-402', amount: 50000, method: 'Efectivo', targetAccount: 'Efectivo', status: 'Confirmado' }
   ];
 
   const built = app.buildCustomerPaymentsPdfHtml('CLI-001');
@@ -239,6 +240,9 @@ test('buildCustomerPaymentsPdfHtml renders Charles Joyas header, all movements w
   assert.match(built.html, /Transferencia/);
   assert.match(built.html, /SEP-001/);
   assert.match(built.html, /TOTALES CONSOLIDADOS DEL CLIENTE:/);
+  assert.match(built.html, /table-layout: fixed/);
+  assert.match(built.html, /word-break: break-all/);
+  assert.doesNotMatch(built.html, /Efectivo · Efectivo/);
   assert.doesNotMatch(built.html, /<script>alert\(1\)<\/script>/);
   assert.match(built.html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
 });

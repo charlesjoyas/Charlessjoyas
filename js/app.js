@@ -6582,7 +6582,7 @@ class NexusApp {
       let methodText = tx.paymentMethod || 'Efectivo';
       if (Array.isArray(tx.mixedPayments) && tx.mixedPayments.length > 0) {
         methodText = tx.mixedPayments.map(mp => `${mp.method || 'Pago'}: ${this.formatCurrency(mp.amount || 0)}`).join(' · ');
-      } else if (tx.targetAccount) {
+      } else if (tx.targetAccount && String(tx.targetAccount).trim().toLowerCase() !== String(methodText).trim().toLowerCase()) {
         methodText += ` · ${tx.targetAccount}`;
       }
 
@@ -6624,7 +6624,11 @@ class NexusApp {
       if (!voided && refundedAmt > 0) detailParts.push(`Reembolso parcial: ${this.formatCurrency(refundedAmt)}`);
       if (voided) detailParts.push('Reversado/Anulado');
 
-      const methodText = `${ab.method || 'Efectivo'}${ab.targetAccount ? ` · ${ab.targetAccount}` : ''}`;
+      const abMethod = ab.method || 'Efectivo';
+      const abAccount = ab.targetAccount && String(ab.targetAccount).trim().toLowerCase() !== String(abMethod).trim().toLowerCase()
+        ? ` · ${ab.targetAccount}`
+        : '';
+      const methodText = `${abMethod}${abAccount}`;
       const filterTags = ['all'];
       if (!voided && paidAmount > 0) filterTags.push('payments');
 
@@ -6736,12 +6740,12 @@ class NexusApp {
           return `
             <tr${rowClass}>
               <td class="cj-num">${idx + 1}</td>
-              <td class="cj-nowrap">
+              <td>
                 <div class="cj-date">${this.escapeHtml(m.date)}</div>
                 ${m.time ? `<div class="cj-sub">${this.escapeHtml(m.time)}</div>` : ''}
               </td>
-              <td class="cj-nowrap"><span class="cj-badge cj-badge-${this.escapeHtml(m.badgeTone || 'indigo')}">${this.escapeHtml(m.typeLabel)}</span></td>
-              <td class="cj-mono cj-nowrap">${this.escapeHtml(m.reference)}</td>
+              <td><span class="cj-badge cj-badge-${this.escapeHtml(m.badgeTone || 'indigo')}">${this.escapeHtml(m.typeLabel)}</span></td>
+              <td class="cj-mono">${this.escapeHtml(m.reference)}</td>
               <td><span class="cj-method-pill">${this.escapeHtml(m.method)}</span></td>
               <td><div class="cj-detail">${this.escapeHtml(m.detail)}</div></td>
               <td class="cj-right cj-nowrap cj-billed">${billedCell}</td>
@@ -6796,7 +6800,7 @@ class NexusApp {
     @page { size: letter; margin: 12mm 14mm; }
     * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; box-sizing: border-box; }
     body { margin: 0; padding: 0; font-family: 'Segoe UI', 'Helvetica Neue', Arial, sans-serif; color: #0f172a; background: #ffffff; font-size: 11.5px; line-height: 1.42; }
-    .cj-sheet { max-width: 780px; margin: 0 auto; }
+    .cj-sheet { width: 100%; max-width: 100%; margin: 0 auto; }
     .cj-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding-bottom: 14px; border-bottom: 2.5px solid #b45309; }
     .cj-brand { display: flex; align-items: center; gap: 12px; }
     .cj-logo { max-height: 54px; max-width: 140px; object-fit: contain; border-radius: 6px; }
@@ -6822,29 +6826,29 @@ class NexusApp {
     .cj-section-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }
     .cj-section-head h2 { margin: 0; font-size: 12.5px; font-weight: 800; color: #0f172a; text-transform: uppercase; letter-spacing: 0.3px; }
     .cj-section-head span { font-size: 10px; font-weight: 700; color: #64748b; }
-    .cj-table { width: 100%; border-collapse: collapse; border: 1px solid #cbd5e1; border-radius: 8px; overflow: hidden; }
+    .cj-table { width: 100%; table-layout: fixed; border-collapse: collapse; border: 1px solid #cbd5e1; }
     .cj-table thead { display: table-header-group; }
-    .cj-table th { background: #0f172a; color: #f8fafc; font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.35px; padding: 7px 8px; text-align: left; font-weight: 700; }
-    .cj-table td { padding: 7px 8px; border-bottom: 1px solid #e2e8f0; vertical-align: top; font-size: 10.8px; }
+    .cj-table th { background: #0f172a; color: #f8fafc; font-size: 8.8px; text-transform: uppercase; letter-spacing: 0.3px; padding: 6px 5px; text-align: left; font-weight: 700; }
+    .cj-table td { padding: 6px 5px; border-bottom: 1px solid #e2e8f0; vertical-align: top; font-size: 9.8px; overflow-wrap: anywhere; word-break: break-word; }
     .cj-table tbody tr:nth-child(even) { background: #f8fafc; }
     .cj-table tr { break-inside: avoid; page-break-inside: avoid; }
-    .cj-table tfoot td { background: #ecfdf5; font-weight: 800; color: #065f46; border-top: 2px solid #10b981; padding: 8px; font-size: 11.5px; }
-    .cj-num { width: 26px; text-align: center; color: #64748b; font-weight: 700; }
+    .cj-table tfoot td { background: #ecfdf5; font-weight: 800; color: #065f46; border-top: 2px solid #10b981; padding: 7px 5px; font-size: 10px; }
+    .cj-num { text-align: center; color: #64748b; font-weight: 700; }
     .cj-nowrap { white-space: nowrap; }
     .cj-right { text-align: right; }
-    .cj-mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-weight: 700; color: #3730a3; }
-    .cj-date { font-weight: 700; color: #0f172a; }
-    .cj-detail { font-weight: 600; color: #0f172a; }
-    .cj-sub { font-size: 9.5px; color: #64748b; margin-top: 1px; }
-    .cj-amount { text-align: right; white-space: nowrap; font-weight: 800; color: #059669; }
-    .cj-billed { font-weight: 700; color: #0f172a; }
+    .cj-mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-weight: 700; color: #3730a3; font-size: 9px; overflow-wrap: anywhere; word-break: break-all; }
+    .cj-date { font-weight: 700; color: #0f172a; white-space: nowrap; }
+    .cj-detail { font-weight: 600; color: #0f172a; overflow-wrap: anywhere; word-break: break-word; }
+    .cj-sub { font-size: 8.8px; color: #64748b; margin-top: 1px; }
+    .cj-amount { text-align: right; white-space: nowrap; font-weight: 800; color: #059669; font-size: 9.8px; }
+    .cj-billed { font-weight: 700; color: #0f172a; font-size: 9.8px; }
     .cj-muted { color: #64748b; }
     .cj-voided td { opacity: 0.6; }
-    .cj-method-pill { display: inline-block; background: #f1f5f9; border: 1px solid #cbd5e1; color: #1e293b; border-radius: 6px; padding: 2px 6px; font-size: 9.8px; font-weight: 700; }
+    .cj-method-pill { display: inline-block; max-width: 100%; background: #f1f5f9; border: 1px solid #cbd5e1; color: #1e293b; border-radius: 5px; padding: 2px 5px; font-size: 9px; font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; word-break: break-word; }
     .cj-paid-val { font-weight: 800; color: #059669; }
     .cj-debt-val { font-weight: 800; color: #be123c; }
     .cj-empty { text-align: center; padding: 18px 10px !important; color: #64748b; font-style: italic; }
-    .cj-badge { display: inline-block; padding: 2px 6px; border-radius: 999px; font-size: 9.3px; font-weight: 700; }
+    .cj-badge { display: inline-block; max-width: 100%; padding: 2px 5px; border-radius: 999px; font-size: 8.8px; font-weight: 700; line-height: 1.25; }
     .cj-badge-emerald { background: #d1fae5; color: #065f46; }
     .cj-badge-indigo { background: #e0e7ff; color: #3730a3; }
     .cj-badge-violet { background: #ede9fe; color: #5b21b6; }
@@ -6927,6 +6931,16 @@ class NexusApp {
         <span>${allMovements.length} movimiento(s) · ${report.counts.payments} pago(s)/abono(s)</span>
       </div>
       <table class="cj-table">
+        <colgroup>
+          <col style="width:4%;">
+          <col style="width:11%;">
+          <col style="width:12%;">
+          <col style="width:16%;">
+          <col style="width:12%;">
+          <col style="width:17%;">
+          <col style="width:14%;">
+          <col style="width:14%;">
+        </colgroup>
         <thead>
           <tr>
             <th style="text-align:center;">#</th>
