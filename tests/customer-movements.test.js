@@ -17,7 +17,7 @@ test('renderCustomersTable includes Movimientos button for every customer regard
   assert.match(html, /exportCustomerPaymentsPdf\('CLI-001'\)/);
   assert.match(html, /exportCustomerPaymentsPdf\('CLI-002'\)/);
   assert.match(html, /Movimientos/);
-  assert.match(html, /PDF Abonos/);
+  assert.match(html, /PDF Movimientos/);
 });
 
 test('getCustomerMovementsReport aggregates independent sales, separe deposits, mixed payments, and abonosVentas without cross-customer leaks', () => {
@@ -198,7 +198,7 @@ test('getCustomerMovementsReport matches legacy abonos by invoiceId and sorts sa
   assert.equal(report.movements[1].reference, 'TX-301');
 });
 
-test('buildCustomerPaymentsPdfHtml renders Charles Joyas header, escaped customer data, payments table, and credit summary', () => {
+test('buildCustomerPaymentsPdfHtml renders Charles Joyas header, all movements with payment methods, escaped customer data, and credit summary', () => {
   const { app } = browserHarness();
   app.data.store = {
     name: 'Charles Joyas',
@@ -208,13 +208,16 @@ test('buildCustomerPaymentsPdfHtml renders Charles Joyas header, escaped custome
     phone: '323 491 3454'
   };
   app.data.customers = [
-    { id: 'CLI-001', name: 'María <script>alert(1)</script> López', docType: 'CC', document: '123456', phone: '3001234567', creditLimit: 1500000, creditBalance: 300000, status: 'Active' }
+    { id: 'CLI-001', name: 'María <script>alert(1)</script> López', docType: 'CC', document: '123456', phone: '3001234567', creditLimit: 1500000, creditBalance: 450000, status: 'Active' }
   ];
   app.data.customerCredits = [
-    { id: 'SEP-001', txId: 'TX-401', customer: 'María <script>alert(1)</script> López', operationType: 'Plan Separe', totalGranted: 800000, currentBalance: 300000, dueDate: '2026-12-30', status: 'Plan Separe' }
+    { id: 'SEP-001', txId: 'TX-401', customer: 'María <script>alert(1)</script> López', operationType: 'Plan Separe', totalGranted: 800000, currentBalance: 300000, dueDate: '2026-12-30', status: 'Plan Separe' },
+    { id: 'CC-001', txId: 'TX-402', customer: 'María <script>alert(1)</script> López', operationType: 'Crédito Directo', totalGranted: 150000, currentBalance: 150000, dueDate: '2026-12-31', status: 'Al Día' }
   ];
   app.data.recentTransactions = [
-    { id: 'TX-401', timestamp: 1000, date: '05/12/2026', customer: 'María <script>alert(1)</script> López', paymentMethod: 'Plan Separe', total: 800000, separeAbono: 200000, status: 'completed' }
+    { id: 'TX-400', timestamp: 500, date: '04/12/2026', customer: 'María <script>alert(1)</script> López', paymentMethod: 'Efectivo', total: 120000, status: 'completed' },
+    { id: 'TX-401', timestamp: 1000, date: '05/12/2026', customer: 'María <script>alert(1)</script> López', paymentMethod: 'Plan Separe', total: 800000, separeAbono: 200000, status: 'completed' },
+    { id: 'TX-402', timestamp: 1500, date: '06/12/2026', customer: 'María <script>alert(1)</script> López', paymentMethod: 'Crédito', total: 150000, status: 'completed' }
   ];
   app.data.abonosVentas = [
     { id: 'AB-V-401', timestamp: 2000, date: '2026-12-12', customer: 'María <script>alert(1)</script> López', creditId: 'SEP-001', invoiceId: 'TX-401', amount: 300000, method: 'Transferencia', targetAccount: 'CUENTA CHARLES JOYAS SAS', status: 'Confirmado' }
@@ -222,14 +225,20 @@ test('buildCustomerPaymentsPdfHtml renders Charles Joyas header, escaped custome
 
   const built = app.buildCustomerPaymentsPdfHtml('CLI-001');
   assert.ok(built);
-  assert.match(built.filename, /^Historial_Abonos_Maria_.*_Charles_Joyas_/);
+  assert.match(built.filename, /^Historial_Movimientos_Maria_.*_Charles_Joyas_/);
   assert.match(built.html, /Charles Joyas/);
   assert.match(built.html, /Inversiones Charles Joyas S\.A\.S/);
   assert.match(built.html, /901838998-0/);
-  assert.match(built.html, /AB-V-401/);
+  assert.match(built.html, /TX-400/);
   assert.match(built.html, /TX-401/);
+  assert.match(built.html, /TX-402/);
+  assert.match(built.html, /AB-V-401/);
+  assert.match(built.html, /Efectivo/);
+  assert.match(built.html, /Plan Separe/);
+  assert.match(built.html, /Crédito/);
+  assert.match(built.html, /Transferencia/);
   assert.match(built.html, /SEP-001/);
-  assert.match(built.html, /TOTAL PAGADO \/ ABONADO POR EL CLIENTE:/);
+  assert.match(built.html, /TOTALES CONSOLIDADOS DEL CLIENTE:/);
   assert.doesNotMatch(built.html, /<script>alert\(1\)<\/script>/);
   assert.match(built.html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
 });

@@ -6539,7 +6539,7 @@ class NexusApp {
         ? `<button type="button" class="btn btn-secondary text-xs" style="padding:3px 8px;" onclick="app.openCustomerInCrm('${this.escapeHtml(c.id)}')" title="Abrir chat en CRM">💬 CRM</button>`
         : '';
       const movBtn = `<button type="button" class="btn btn-secondary text-xs" style="padding:3px 9px; font-weight:600;" onclick="app.openCustomerMovementsModal('${this.escapeJsAttr(c.id)}')" title="Ver movimientos y pagos del cliente">📋 Movimientos</button>`;
-      const pdfBtn = `<button type="button" class="btn btn-secondary text-xs" style="padding:3px 9px; font-weight:600;" onclick="app.exportCustomerPaymentsPdf('${this.escapeJsAttr(c.id)}')" title="Exportar historial de abonos en PDF">📄 PDF Abonos</button>`;
+      const pdfBtn = `<button type="button" class="btn btn-secondary text-xs" style="padding:3px 9px; font-weight:600;" onclick="app.exportCustomerPaymentsPdf('${this.escapeJsAttr(c.id)}')" title="Exportar todos los movimientos, pagos y abonos en PDF">📄 PDF Movimientos</button>`;
       const abonoBtn = c.creditBalance > 0 ? `<button class="btn btn-primary text-xs" style="padding:3px 10px;" onclick="app.openAbonoModalByEntity('customer', '${this.escapeHtml(c.id)}')">💳 Abonar</button>` : '';
       const editBtn = canEditCust ? `<button class="btn-action-edit" onclick="app.openEditCustomerModal('${this.escapeHtml(c.id)}')">Editar</button>` : '';
       const deleteBtn = canDeleteCust ? `<button class="btn-action-delete" onclick="app.deleteCustomer('${this.escapeHtml(c.id)}')">Eliminar</button>` : '';
@@ -6826,7 +6826,7 @@ class NexusApp {
     if (!report) return null;
 
     const { customer: cust, credits = [], totalBilled, totalPaid, currentDebt, creditLimit, availableCredit, movements } = report;
-    const paymentRows = movements.filter(m => m.filterTags.includes('payments'));
+    const allMovements = movements;
     const store = this.data.store || {};
     const storeName = this.escapeHtml(store.name || 'CHARLES JOYAS');
     const legalName = this.escapeHtml(store.legalName || 'Inversiones Charles Joyas S.A.S');
@@ -6846,26 +6846,31 @@ class NexusApp {
     const issuedBy = this.escapeHtml(this.currentUser?.name || store.cashier || 'Administración');
     const docType = this.escapeHtml(cust.docType || (cust.document && String(cust.document).includes('-') ? 'NIT' : 'CC'));
     const slugName = String(cust.name || 'Cliente').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_|_$/g, '') || 'Cliente';
-    const fileTitle = `Historial_Abonos_${slugName}_Charles_Joyas_${now.toISOString().slice(0, 10)}`;
+    const fileTitle = `Historial_Movimientos_${slugName}_Charles_Joyas_${now.toISOString().slice(0, 10)}`;
 
-    const paymentRowsHtml = paymentRows.length === 0
-      ? `<tr><td colspan="6" class="cj-empty">Este cliente aún no registra pagos ni abonos aplicados.</td></tr>`
-      : paymentRows.map((m, idx) => `
-          <tr>
-            <td class="cj-num">${idx + 1}</td>
-            <td class="cj-nowrap">
-              <div class="cj-date">${this.escapeHtml(m.date)}</div>
-              ${m.time ? `<div class="cj-sub">${this.escapeHtml(m.time)}</div>` : ''}
-            </td>
-            <td class="cj-nowrap"><span class="cj-badge cj-badge-${this.escapeHtml(m.badgeTone || 'indigo')}">${this.escapeHtml(m.typeLabel)}</span></td>
-            <td class="cj-mono cj-nowrap">${this.escapeHtml(m.reference)}</td>
-            <td>
-              <div class="cj-detail">${this.escapeHtml(m.detail)}</div>
-              <div class="cj-sub">${this.escapeHtml(m.method)}</div>
-            </td>
-            <td class="cj-amount">+${this.formatCurrency(m.paidAmount)}</td>
-          </tr>
-        `).join('');
+    const movementsRowsHtml = allMovements.length === 0
+      ? `<tr><td colspan="8" class="cj-empty">Este cliente aún no registra movimientos, compras ni abonos.</td></tr>`
+      : allMovements.map((m, idx) => {
+          const rowClass = m.voided ? ' class="cj-voided"' : '';
+          const billedCell = m.billedAmount > 0 ? this.formatCurrency(m.billedAmount) : '—';
+          const paidCell = m.paidAmount > 0 ? `+${this.formatCurrency(m.paidAmount)}` : (m.voided ? '$ 0' : '—');
+          const paidClass = m.paidAmount > 0 ? 'cj-amount' : 'cj-right cj-muted';
+          return `
+            <tr${rowClass}>
+              <td class="cj-num">${idx + 1}</td>
+              <td class="cj-nowrap">
+                <div class="cj-date">${this.escapeHtml(m.date)}</div>
+                ${m.time ? `<div class="cj-sub">${this.escapeHtml(m.time)}</div>` : ''}
+              </td>
+              <td class="cj-nowrap"><span class="cj-badge cj-badge-${this.escapeHtml(m.badgeTone || 'indigo')}">${this.escapeHtml(m.typeLabel)}</span></td>
+              <td class="cj-mono cj-nowrap">${this.escapeHtml(m.reference)}</td>
+              <td><span class="cj-method-pill">${this.escapeHtml(m.method)}</span></td>
+              <td><div class="cj-detail">${this.escapeHtml(m.detail)}</div></td>
+              <td class="cj-right cj-nowrap cj-billed">${billedCell}</td>
+              <td class="${paidClass}">${paidCell}</td>
+            </tr>
+          `;
+        }).join('');
 
     const creditsSectionHtml = credits.length === 0 ? '' : `
       <div class="cj-section">
@@ -6954,6 +6959,10 @@ class NexusApp {
     .cj-detail { font-weight: 600; color: #0f172a; }
     .cj-sub { font-size: 9.5px; color: #64748b; margin-top: 1px; }
     .cj-amount { text-align: right; white-space: nowrap; font-weight: 800; color: #059669; }
+    .cj-billed { font-weight: 700; color: #0f172a; }
+    .cj-muted { color: #64748b; }
+    .cj-voided td { opacity: 0.6; }
+    .cj-method-pill { display: inline-block; background: #f1f5f9; border: 1px solid #cbd5e1; color: #1e293b; border-radius: 6px; padding: 2px 6px; font-size: 9.8px; font-weight: 700; }
     .cj-paid-val { font-weight: 800; color: #059669; }
     .cj-debt-val { font-weight: 800; color: #be123c; }
     .cj-empty { text-align: center; padding: 18px 10px !important; color: #64748b; font-style: italic; }
@@ -6981,7 +6990,7 @@ class NexusApp {
         </div>
       </div>
       <div class="cj-doc-box">
-        <div class="cj-doc-title">Historial de Abonos y Pagos</div>
+        <div class="cj-doc-title">Historial de Movimientos y Pagos</div>
         <div class="cj-doc-sub">Cliente: <b>${this.escapeHtml(cust.id)}</b></div>
         <div class="cj-doc-sub">Emisión: ${this.escapeHtml(issuedDate)} ${this.escapeHtml(issuedTime)}</div>
       </div>
@@ -7036,8 +7045,8 @@ class NexusApp {
 
     <div class="cj-section">
       <div class="cj-section-head">
-        <h2>Detalle Cronológico de Pagos y Abonos</h2>
-        <span>${paymentRows.length} pago(s) registrado(s)</span>
+        <h2>Detalle Completo de Movimientos, Pagos y Abonos</h2>
+        <span>${allMovements.length} movimiento(s) · ${report.counts.payments} pago(s)/abono(s)</span>
       </div>
       <table class="cj-table">
         <thead>
@@ -7046,15 +7055,18 @@ class NexusApp {
             <th>Fecha &amp; Hora</th>
             <th>Tipo</th>
             <th>Comprobante</th>
-            <th>Detalle / Método de Pago</th>
-            <th class="cj-right">Valor Pagado</th>
+            <th>Forma / Método</th>
+            <th>Detalle</th>
+            <th class="cj-right">Facturado</th>
+            <th class="cj-right">Pagado</th>
           </tr>
         </thead>
-        <tbody>${paymentRowsHtml}</tbody>
+        <tbody>${movementsRowsHtml}</tbody>
         <tfoot>
           <tr>
-            <td colspan="5" class="cj-right">TOTAL PAGADO / ABONADO POR EL CLIENTE:</td>
-            <td class="cj-right">${this.formatCurrency(totalPaid)}</td>
+            <td colspan="6" class="cj-right">TOTALES CONSOLIDADOS DEL CLIENTE:</td>
+            <td class="cj-right cj-nowrap">${this.formatCurrency(totalBilled)}</td>
+            <td class="cj-right cj-nowrap">${this.formatCurrency(totalPaid)}</td>
           </tr>
         </tfoot>
       </table>
