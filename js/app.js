@@ -10158,6 +10158,14 @@ class NexusApp {
     }
 
     const searchQuery = (this.finVentasSearch || '').toLowerCase();
+    let productsByKey = null;
+    if (searchQuery && Array.isArray(this.data && this.data.products)) {
+      productsByKey = new Map();
+      for (const p of this.data.products) {
+        if (p.id) productsByKey.set(String(p.id).toLowerCase(), p);
+        if (p.sku) productsByKey.set(String(p.sku).toLowerCase(), p);
+      }
+    }
 
     return txs.filter(tx => {
       // 1. Filtro por fecha robusto e inmune a desfase de huso horario
@@ -10189,7 +10197,30 @@ class NexusApp {
         const methodMatch = String(tx.paymentMethod || '').toLowerCase().includes(searchQuery);
         const voucherMatch = String(tx.voucher || '').toLowerCase().includes(searchQuery);
         const typeMatch = String(tx.type || '').toLowerCase().includes(searchQuery);
-        if (!idMatch && !custMatch && !docMatch && !cashierMatch && !methodMatch && !voucherMatch && !typeMatch) {
+        const itemMatch = Array.isArray(tx.items) && tx.items.some(it => {
+          if (!it) return false;
+          if (
+            String(it.sku || '').toLowerCase().includes(searchQuery) ||
+            String(it.id || '').toLowerCase().includes(searchQuery) ||
+            String(it.name || '').toLowerCase().includes(searchQuery) ||
+            String(it.categoryName || '').toLowerCase().includes(searchQuery) ||
+            String(it.lotCode || '').toLowerCase().includes(searchQuery)
+          ) {
+            return true;
+          }
+          if (productsByKey) {
+            const p = productsByKey.get(String(it.id || '').toLowerCase()) || productsByKey.get(String(it.sku || '').toLowerCase());
+            if (p && (
+              String(p.sku || '').toLowerCase().includes(searchQuery) ||
+              String(p.id || '').toLowerCase().includes(searchQuery) ||
+              String(p.name || '').toLowerCase().includes(searchQuery)
+            )) {
+              return true;
+            }
+          }
+          return false;
+        });
+        if (!idMatch && !custMatch && !docMatch && !cashierMatch && !methodMatch && !voucherMatch && !typeMatch && !itemMatch) {
           return false;
         }
       }
