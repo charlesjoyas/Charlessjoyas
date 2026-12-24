@@ -27392,19 +27392,28 @@ class NexusApp {
     `;
 
     container.innerHTML = allBtn + (this.data.categories || []).map(cat => {
-      let gramsDisplay = '';
-      if (cat.availableGrams !== undefined && cat.availableGrams !== null) {
+      const isExtras = cat.type === 'extras' || cat.isExtra;
+      let stockDisplay = '';
+      if (isExtras) {
+        const unitsVal = Number(cat.availableUnits) || 0;
+        if (unitsVal > 0) {
+          const formattedUnits = unitsVal.toLocaleString('es-CO', { maximumFractionDigits: 2 });
+          stockDisplay = ` <span style="font-size:0.72rem; opacity:0.95; font-weight:700; background:rgba(0,0,0,0.18); padding:1px 6px; border-radius:4px; margin-left:5px;">🧵 ${formattedUnits} u.</span>`;
+        } else {
+          stockDisplay = ` <span style="font-size:0.72rem; opacity:0.85; font-weight:700; background:rgba(239,68,68,0.25); color:#FCA5A5; padding:1px 6px; border-radius:4px; margin-left:5px;">🧵 0 u.</span>`;
+        }
+      } else if (cat.availableGrams !== undefined && cat.availableGrams !== null) {
         const gramsVal = Number(cat.availableGrams) || 0;
         if (gramsVal > 0) {
           const formattedGrams = gramsVal.toLocaleString('es-CO', { minimumFractionDigits: (gramsVal % 1 !== 0 || gramsVal < 1 ? 2 : 0), maximumFractionDigits: 2 });
-          gramsDisplay = ` <span style="font-size:0.72rem; opacity:0.95; font-weight:700; background:rgba(0,0,0,0.18); padding:1px 6px; border-radius:4px; margin-left:5px;">⚖️ ${formattedGrams}g</span>`;
+          stockDisplay = ` <span style="font-size:0.72rem; opacity:0.95; font-weight:700; background:rgba(0,0,0,0.18); padding:1px 6px; border-radius:4px; margin-left:5px;">⚖️ ${formattedGrams}g</span>`;
         } else {
-          gramsDisplay = ` <span style="font-size:0.72rem; opacity:0.85; font-weight:700; background:rgba(239,68,68,0.25); color:#FCA5A5; padding:1px 6px; border-radius:4px; margin-left:5px;">⚖️ 0.00g</span>`;
+          stockDisplay = ` <span style="font-size:0.72rem; opacity:0.85; font-weight:700; background:rgba(239,68,68,0.25); color:#FCA5A5; padding:1px 6px; border-radius:4px; margin-left:5px;">⚖️ 0.00g</span>`;
         }
       }
       return `
         <button class="cat-pill ${this.selectedCategory === cat.id ? 'active' : ''}" onclick="app.setCategoryFilter('${this.escapeHtml(cat.id)}')">
-          <span>${this.escapeHtml(cat.name)}${gramsDisplay}</span>
+          <span>${this.escapeHtml(cat.name)}${stockDisplay}</span>
         </button>
       `;
     }).join('');
@@ -27523,13 +27532,24 @@ class NexusApp {
 
     const filtered = (this.data.products || []).filter(p => {
       if (!p || NexusSafety.isArchivedProduct(p)) return false;
-      const matchCat = searchVal !== '' || this.selectedCategory === 'all' || p.category === this.selectedCategory;
+      const resolvedCatId = NexusSafety.categoryFor(p, this.data.categories)?.id || p.category;
+      const matchCat = searchVal !== '' || this.selectedCategory === 'all' || resolvedCatId === this.selectedCategory;
       const matchSearch = this.matchesProductSearch(p, searchVal);
       return matchCat && matchSearch;
     });
 
     if (filtered.length === 0) {
-      grid.innerHTML = `
+      const selectedCat = (this.selectedCategory !== 'all' && searchVal === '')
+        ? (this.data.categories || []).find(c => c.id === this.selectedCategory)
+        : null;
+      const hasPendingUnits = Boolean(selectedCat && (selectedCat.type === 'extras' || selectedCat.isExtra) && (Number(selectedCat.availableUnits) || 0) > 0);
+      grid.innerHTML = hasPendingUnits ? `
+        <div style="grid-column: 1/-1; text-align: center; padding: 3.5rem 1rem; color: var(--text-muted);">
+          <div style="font-size: 2rem; margin-bottom: 0.5rem;">🧵</div>
+          <div style="font-weight: 700; color: var(--text-main);">La categoría "${this.escapeHtml(selectedCat.name)}" tiene ${Number(selectedCat.availableUnits)} u. iniciales, pero aún no tiene productos creados</div>
+          <div style="font-size: 0.82rem; margin-top: 0.35rem;">Registra al menos un producto en <b>Inventario → Productos → + Nuevo Producto</b> (o en <b>Compras</b>) eligiendo esta categoría para poder venderlo en el POS.</div>
+        </div>
+      ` : `
         <div style="grid-column: 1/-1; text-align: center; padding: 3.5rem 1rem; color: var(--text-muted);">
           <div style="font-size: 2rem; margin-bottom: 0.5rem;">🔍</div>
           <div style="font-weight: 600;">No se encontraron productos coincidentes</div>
