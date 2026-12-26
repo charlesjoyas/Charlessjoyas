@@ -9876,12 +9876,12 @@ class NexusApp {
           `}
         </td>
         <td>
-          <div style="display:flex; gap:4px; align-items:center;">
+          <div style="display:flex; gap:4px; align-items:center; flex-wrap:wrap;">
             <button class="btn-action-edit" onclick="app.showPastReceiptModal('${this.escapeHtml(tx.id)}')" title="Ver Recibo de esta Venta" style="font-size:0.75rem; padding:3px 8px;">
               🧾 Recibo
             </button>
             ${tx.status === 'Reversada' || tx.status === 'Anulada' ? `
-              <span class="text-xs" style="color:var(--text-muted); font-weight:600;">Reversada</span>
+              <span class="text-xs" style="color:var(--text-muted); font-weight:600;">${tx.reversedBy ? `Reversado por: <b style="color:var(--text-main);">${this.escapeHtml(tx.reversedBy)}</b>` : 'Reversada'}</span>
             ` : (canRevertSale ? `
               <button class="btn-action-delete" onclick="app.revertSale('${this.escapeHtml(tx.id)}')" title="Reversar venta, devolver artículos al inventario y reintegrar dinero" style="font-size:0.72rem; padding:3px 6px; display:inline-flex; align-items:center; gap:2px; font-weight:700; cursor:pointer;">
                 🔄 Reversar
@@ -10339,12 +10339,12 @@ class NexusApp {
           `}
         </td>
         <td>
-          <div class="action-btn-group" style="display:flex; gap:5px; align-items:center;">
+          <div class="action-btn-group" style="display:flex; gap:5px; align-items:center; flex-wrap:wrap;">
             <button class="btn-action-edit" onclick="app.showPastReceiptModal('${this.escapeHtml(tx.id)}')" title="Ver Comprobante / Recibo" style="padding:3px 8px; font-size:0.75rem;">
               🧾 Recibo
             </button>
             ${tx.status === 'Reversada' || tx.status === 'Anulada' ? `
-              <span class="text-xs" style="color:var(--text-muted); font-weight:700; padding:2px 6px;">✔ Reversada</span>
+              <span class="text-xs" style="color:var(--text-muted); font-weight:700; padding:2px 6px;">${tx.reversedBy ? `✔ Reversado por: <b style="color:var(--text-main);">${this.escapeHtml(tx.reversedBy)}</b>` : '✔ Reversada'}</span>
             ` : (canRevertSale ? `
               <button class="btn-action-delete" onclick="app.revertSale('${this.escapeHtml(tx.id)}')" title="Reversar venta, devolver artículos con código al inventario y reintegrar dinero" style="padding:3px 8px; font-size:0.75rem; display:inline-flex; align-items:center; gap:4px; font-weight:700; cursor:pointer;">
                 🔄 Reversar Venta
