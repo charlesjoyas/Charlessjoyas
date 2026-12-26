@@ -34,6 +34,7 @@ class NexusApp {
     this.finVentasDateFrom = '';
     this.finVentasDateTo = '';
     this.finVentasSearch = '';
+    this.suppliersSearch = '';
 
     this.repGeneralPeriod = 'all';
     this.repGeneralDateFrom = '';
@@ -6832,6 +6833,7 @@ class NexusApp {
     .cj-table td { padding: 6px 5px; border-bottom: 1px solid #e2e8f0; vertical-align: top; font-size: 9.8px; overflow-wrap: anywhere; word-break: break-word; }
     .cj-table tbody tr:nth-child(even) { background: #f8fafc; }
     .cj-table tr { break-inside: avoid; page-break-inside: avoid; }
+    .cj-table tfoot { display: table-row-group; }
     .cj-table tfoot td { background: #ecfdf5; font-weight: 800; color: #065f46; border-top: 2px solid #10b981; padding: 7px 5px; font-size: 10px; }
     .cj-num { text-align: center; color: #64748b; font-weight: 700; }
     .cj-nowrap { white-space: nowrap; }
@@ -7852,22 +7854,68 @@ class NexusApp {
     this.showToast(`Directorio de Clientes (${customers.length} registros) exportado a Excel exitosamente`, 'success');
   }
 
+  onSuppliersSearch(query) {
+    this.suppliersSearch = String(query || '').trim();
+    this.renderSuppliersTable();
+  }
+
+  resetSuppliersSearch() {
+    this.suppliersSearch = '';
+    const input = document.getElementById('suppliers-search-input');
+    if (input) input.value = '';
+    this.renderSuppliersTable();
+  }
+
   renderSuppliersTable() {
     const tbody = document.getElementById('suppliers-tbody');
     if (!tbody) return;
-    if (!this.data.suppliers || this.data.suppliers.length === 0) {
+    const allSuppliers = this.data.suppliers || [];
+    const searchNorm = this.normalizeSearchStr(this.suppliersSearch || '');
+    const filteredSuppliers = searchNorm
+      ? allSuppliers.filter(s => {
+          if (!s) return false;
+          const haystack = [
+            s.id,
+            s.nit,
+            s.name,
+            s.phone,
+            s.email,
+            s.address,
+            s.bank,
+            s.accountNumber
+          ].map(v => this.normalizeSearchStr(v)).join(' ');
+          return haystack.includes(searchNorm);
+        })
+      : allSuppliers;
+
+    const countBadge = document.getElementById('suppliers-count-badge');
+    if (countBadge) {
+      countBadge.textContent = searchNorm
+        ? `${filteredSuppliers.length} de ${allSuppliers.length} proveedor${allSuppliers.length === 1 ? '' : 'es'}`
+        : `${allSuppliers.length} proveedor${allSuppliers.length === 1 ? '' : 'es'}`;
+    }
+
+    if (allSuppliers.length === 0) {
       tbody.innerHTML = `<tr><td colspan="10" style="text-align:center; padding:2.5rem 1rem; color:var(--text-muted);"><div style="font-size:1.5rem; margin-bottom:0.5rem;">🏭</div><div style="font-weight:600;">No hay proveedores registrados</div><div style="font-size:0.8rem; margin-top:0.25rem;">Haga clic en "+ Nuevo Proveedor" para registrar su primer proveedor.</div></td></tr>`;
       return;
     }
+
+    if (filteredSuppliers.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="10" style="text-align:center; padding:2.5rem 1rem; color:var(--text-muted);"><div style="font-size:1.5rem; margin-bottom:0.5rem;">🔍</div><div style="font-weight:700; color:var(--text-main);">No se encontraron proveedores para "${this.escapeHtml(this.suppliersSearch)}"</div><div style="font-size:0.8rem; margin-top:0.25rem;">Intenta buscar por otro nombre, NIT, teléfono, correo o banco.</div><div style="margin-top:0.9rem;"><button type="button" class="btn btn-secondary text-xs" onclick="app.resetSuppliersSearch()">🔄 Mostrar Todos</button></div></td></tr>`;
+      return;
+    }
+
     const canEditSupp = this.canPerformAction('edit', 'supplier');
     const canDeleteSupp = this.canPerformAction('delete', 'supplier');
 
-    tbody.innerHTML = this.data.suppliers.map(s => {
+    tbody.innerHTML = filteredSuppliers.map(s => {
+      const movBtn = `<button type="button" class="btn btn-secondary text-xs" style="padding:3px 9px; font-weight:600;" onclick="app.openSupplierMovementsModal('${this.escapeJsAttr(s.id)}')" title="Ver movimientos, compras y abonos del proveedor">📋 Movimientos</button>`;
+      const pdfBtn = `<button type="button" class="btn btn-secondary text-xs" style="padding:3px 9px; font-weight:600;" onclick="app.exportSupplierPaymentsPdf('${this.escapeJsAttr(s.id)}')" title="Exportar historial completo del proveedor en PDF">📄 PDF Movimientos</button>`;
       const pagarBtn = s.creditBalance > 0 ? `<button class="btn btn-primary text-xs" style="padding:3px 10px;" onclick="app.openAbonoModalByEntity('supplier', '${this.escapeHtml(s.id)}')">💳 Pagar</button>` : '';
       const editBtn = canEditSupp ? `<button class="btn-action-edit" onclick="app.openEditSupplierModal('${this.escapeHtml(s.id)}')">Editar</button>` : '';
       const deleteBtn = canDeleteSupp ? `<button class="btn-action-delete" onclick="app.deleteSupplier('${this.escapeHtml(s.id)}')">Eliminar</button>` : '';
 
-      const actions = `${pagarBtn}${editBtn}${deleteBtn}`;
+      const actions = `${movBtn}${pdfBtn}${pagarBtn}${editBtn}${deleteBtn}`;
       const actionHtml = actions ? `<div class="action-btn-group">${actions}</div>` : `<span class="badge badge-inactive" style="font-size:0.72rem;">Solo Lectura</span>`;
 
       const bankInfo = (s.bank || s.accountNumber) ? `
@@ -7895,6 +7943,737 @@ class NexusApp {
         </tr>
       `;
     }).join('');
+  }
+
+  getSupplierMovementsReport(supplierIdentifier) {
+    const suppliers = this.data.suppliers || [];
+    const targetRaw = String(supplierIdentifier || '').trim();
+    const targetNorm = targetRaw.toLowerCase();
+    const supp = suppliers.find(s =>
+      s && (s.id === targetRaw || (s.name && String(s.name).trim().toLowerCase() === targetNorm))
+    );
+    if (!supp) return null;
+
+    const suppNameNorm = String(supp.name || '').trim().toLowerCase();
+    const matchesSupplier = rec => {
+      if (!rec) return false;
+      if (rec.supplierId) return rec.supplierId === supp.id;
+      return Boolean(suppNameNorm && rec.supplier && String(rec.supplier).trim().toLowerCase() === suppNameNorm);
+    };
+
+    const isInactiveStatus = status => (
+      typeof NexusLedger !== 'undefined'
+        ? NexusLedger.inactive(status)
+        : /^(reversad[ao]|anulad[ao]|cancelled|cancelado)$/i.test(status || '')
+    );
+
+    const isCreditMethod = method => (
+      /cr[eé]dito/i.test(method || '') && !/tarjeta|d[eé]bito|card/i.test(method || '')
+    );
+
+    const parseSortTime = rec => {
+      const ts = Number(rec?.timestamp);
+      if (Number.isFinite(ts) && ts > 0) return ts;
+      const d = this.parseDateSafe ? this.parseDateSafe(rec?.isoDate || rec?.date) : null;
+      if (!d) return 0;
+      const timeStr = String(rec?.time || '').trim();
+      const tm = timeStr.match(/(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(a\.?\s*m\.?|p\.?\s*m\.?)?/i);
+      if (tm) {
+        let hh = parseInt(tm[1], 10);
+        const mm = parseInt(tm[2], 10) || 0;
+        const ss = parseInt(tm[3], 10) || 0;
+        const meridiem = (tm[4] || '').toLowerCase().replace(/[\s.]/g, '');
+        if (meridiem === 'pm' && hh < 12) hh += 12;
+        if (meridiem === 'am' && hh === 12) hh = 0;
+        d.setHours(hh, mm, ss, 0);
+      }
+      return d.getTime();
+    };
+
+    const suppCredits = (this.data.supplierCredits || []).filter(cp =>
+      cp && cp.status !== 'Anulado' && cp.status !== 'Anulada' && matchesSupplier(cp)
+    );
+    const creditIds = new Set(suppCredits.map(cp => cp.id).filter(Boolean));
+    const linkedPoIds = new Set();
+    suppCredits.forEach(cp => {
+      if (cp.poId) linkedPoIds.add(cp.poId);
+      if (Array.isArray(cp.purchaseOrderIds)) cp.purchaseOrderIds.forEach(id => { if (id) linkedPoIds.add(id); });
+    });
+
+    const seenPoIds = new Set();
+    const purchases = (this.data.purchases || []).filter(po => {
+      if (!po) return false;
+      if (!matchesSupplier(po) && !(po.id && linkedPoIds.has(po.id)) && !(po.debtCreditId && creditIds.has(po.debtCreditId))) return false;
+      if (po.id && seenPoIds.has(po.id)) return false;
+      if (po.id) seenPoIds.add(po.id);
+      return true;
+    });
+
+    const seenAbonoIds = new Set();
+    const abonos = (this.data.abonosCompras || []).filter(ab => {
+      if (!ab) return false;
+      if (!matchesSupplier(ab) && !(ab.creditId && creditIds.has(ab.creditId)) && !(ab.poId && (creditIds.has(ab.poId) || seenPoIds.has(ab.poId)))) return false;
+      if (ab.id && seenAbonoIds.has(ab.id)) return false;
+      if (ab.id) seenAbonoIds.add(ab.id);
+      return true;
+    });
+
+    const poIdsWithAbono = new Set();
+    abonos.forEach(ab => {
+      if (isInactiveStatus(ab.status) || Number(ab.amount) <= 0) return;
+      if (ab.poId && !creditIds.has(ab.poId)) poIdsWithAbono.add(ab.poId);
+      if (Array.isArray(ab.allocations)) {
+        ab.allocations.forEach(al => {
+          if (al && al.purchaseId) poIdsWithAbono.add(al.purchaseId);
+        });
+      }
+    });
+
+    const movements = [];
+    let totalBilled = 0;
+    let totalPaid = 0;
+
+    purchases.forEach(po => {
+      const voided = isInactiveStatus(po.status);
+      const rawTotal = Number(po.total) || 0;
+      const billedAmount = voided ? 0 : rawTotal;
+      const hasAbonoRecord = Boolean(po.id && poIdsWithAbono.has(po.id));
+      const directPaidCandidate = Number(po.directPaidAmount) > 0
+        ? Number(po.directPaidAmount)
+        : (Number(po.paidAmount) || rawTotal);
+      const paidAtPurchase = (!voided && !hasAbonoRecord && !isCreditMethod(po.paymentMethod) && !po.debtCreditId && directPaidCandidate > 0)
+        ? Math.min(rawTotal, Math.round(directPaidCandidate * 100) / 100)
+        : 0;
+
+      totalBilled += billedAmount;
+      totalPaid += paidAtPurchase;
+
+      const isFullyPaid = !voided && rawTotal > 0 && (paidAtPurchase >= rawTotal - 0.01 || Number(po.paidAmount || 0) >= rawTotal - 0.01 || po.paymentStatus === 'Pagado Total');
+      let typeLabel = 'Compra a Crédito';
+      let badgeTone = 'amber';
+      if (voided) {
+        typeLabel = 'Compra Reversada';
+        badgeTone = 'danger';
+      } else if (isFullyPaid) {
+        typeLabel = paidAtPurchase > 0 ? 'Compra Contado' : 'Compra Pagada';
+        badgeTone = 'emerald';
+      } else if (Number(po.paidAmount || 0) > 0) {
+        typeLabel = 'Compra (Abonada)';
+        badgeTone = 'amber';
+      }
+
+      const skuPart = po.productSku ? `[${po.productSku}] ` : '';
+      const prodTitle = `${skuPart}${po.productName || 'Mercancía'}`;
+      const qtyUnit = po.measureType === 'Unidades' ? 'u.' : 'g';
+      const qtyPart = Number(po.quantity) > 0 ? ` · ${po.quantity} ${qtyUnit}` : '';
+      const statusPart = voided
+        ? ` · Reversada/Anulada (${this.formatCurrency(rawTotal)})`
+        : (po.paymentStatus ? ` · ${po.paymentStatus}` : '');
+
+      let methodText = po.paymentMethod || 'Crédito Proveedor';
+      const poAcct = String(po.targetAccount || '').trim();
+      if (poAcct && !String(methodText).toLowerCase().includes(poAcct.toLowerCase())) {
+        methodText += ` · ${poAcct}`;
+      }
+
+      const filterTags = ['all', 'purchases'];
+      if (!voided && paidAtPurchase > 0) filterTags.push('payments');
+
+      movements.push({
+        id: po.id || 'OC',
+        kind: 'purchase',
+        filterTags,
+        sortTime: parseSortTime(po),
+        date: po.date || (po.isoDate ? String(po.isoDate).slice(0, 10) : '---'),
+        time: po.time || '',
+        typeLabel,
+        badgeTone,
+        reference: po.id || '---',
+        detail: `${prodTitle}${qtyPart}${statusPart}`,
+        method: methodText,
+        billedAmount,
+        paidAmount: paidAtPurchase,
+        voided
+      });
+    });
+
+    abonos.forEach(ab => {
+      const voided = isInactiveStatus(ab.status) || Number(ab.amount) <= 0;
+      const paidAmount = voided ? 0 : (Number(ab.amount) || 0);
+      totalPaid += paidAmount;
+
+      const allocs = Array.isArray(ab.allocations) && ab.allocations.length > 0 ? ab.allocations : null;
+      const allocRef = allocs
+        ? allocs.map(a => a.purchaseId || a.creditId || a.openingCreditId).filter(Boolean).filter((v, idx, arr) => arr.indexOf(v) === idx).join(', ')
+        : [ab.poId, ab.creditId].filter(Boolean).filter((v, idx, arr) => arr.indexOf(v) === idx).join(' · ');
+
+      const refundedAmt = Number(ab.refundedAmount) || 0;
+      const detailParts = [`Abono / pago a proveedor${ab.cashier ? ` · ${ab.cashier}` : ''}`];
+      if (allocRef) detailParts.push(`Ref: ${allocRef}`);
+      if (!voided && refundedAmt > 0) detailParts.push(`Reembolso parcial: ${this.formatCurrency(refundedAmt)}`);
+      if (voided) detailParts.push('Reversado/Anulado');
+
+      const abMethod = ab.method || 'Efectivo';
+      const abAccount = ab.targetAccount && String(ab.targetAccount).trim().toLowerCase() !== String(abMethod).trim().toLowerCase()
+        ? ` · ${ab.targetAccount}`
+        : '';
+      const methodText = `${abMethod}${abAccount}`;
+      const filterTags = ['all'];
+      if (!voided && paidAmount > 0) filterTags.push('payments');
+
+      movements.push({
+        id: ab.id || 'AB-C',
+        kind: 'payment',
+        filterTags,
+        sortTime: parseSortTime(ab),
+        date: ab.date ? String(ab.date).slice(0, 10) : '---',
+        time: ab.time || '',
+        typeLabel: voided ? 'Abono Reversado' : 'Abono a Proveedor',
+        badgeTone: voided ? 'danger' : 'indigo',
+        reference: ab.id || '---',
+        detail: detailParts.join(' · '),
+        method: methodText,
+        billedAmount: 0,
+        paidAmount,
+        voided
+      });
+    });
+
+    suppCredits.forEach(cp => {
+      const cpPoIds = new Set([cp.poId, ...(Array.isArray(cp.purchaseOrderIds) ? cp.purchaseOrderIds : [])].filter(Boolean));
+      const linkedPosTotal = purchases
+        .filter(po => !isInactiveStatus(po.status) && (po.debtCreditId === cp.id || (po.id && cpPoIds.has(po.id))))
+        .reduce((sum, po) => sum + (Number(po.total) || 0), 0);
+      const openingPrincipal = Math.round(Math.max(0, (Number(cp.totalOwed) || 0) - linkedPosTotal) * 100) / 100;
+      const balance = Math.max(0, Number(cp.pendingAmount) || 0);
+
+      if (openingPrincipal > 0.01) {
+        totalBilled += openingPrincipal;
+        movements.push({
+          id: `${cp.id}-OPEN`,
+          kind: 'credit',
+          filterTags: ['all', 'purchases'],
+          sortTime: parseSortTime({ timestamp: cp.timestamp, isoDate: cp.isoDate, date: cp.date || cp.lastPurchaseDate || cp.dueDate, time: cp.time }),
+          date: cp.date || cp.lastPurchaseDate || cp.dueDate || '---',
+          time: '',
+          typeLabel: 'Saldo Inicial / Crédito',
+          badgeTone: 'violet',
+          reference: cp.id || '---',
+          detail: `Saldo de crédito sin orden vinculada · Vence: ${cp.dueDate || 'Sin fecha'} · Pendiente: ${this.formatCurrency(balance)}`,
+          method: 'Crédito Proveedor',
+          billedAmount: openingPrincipal,
+          paidAmount: 0,
+          voided: false
+        });
+      }
+
+      if (Number(cp.adjustedAmount) > 0) {
+        movements.push({
+          id: `${cp.id}-ADJ`,
+          kind: 'adjustment',
+          filterTags: ['all', 'purchases'],
+          sortTime: parseSortTime({ date: cp.lastPurchaseDate || cp.date || cp.dueDate }),
+          date: cp.lastPurchaseDate || cp.date || cp.dueDate || '---',
+          time: '',
+          typeLabel: 'Ajuste de Saldo',
+          badgeTone: 'violet',
+          reference: cp.id || '---',
+          detail: `Ajuste administrativo aplicado al crédito: ${this.formatCurrency(Number(cp.adjustedAmount) || 0)} (${cp.status || 'Ajustado'})`,
+          method: 'Ajuste Interno',
+          billedAmount: 0,
+          paidAmount: 0,
+          voided: false
+        });
+      }
+    });
+
+    movements.sort((a, b) => (b.sortTime || 0) - (a.sortTime || 0) || String(b.date || '').localeCompare(String(a.date || '')));
+
+    const currentDebt = Math.max(0, Number(supp.creditBalance) || 0);
+    const paymentsCount = movements.filter(m => m.filterTags.includes('payments')).length;
+    const purchasesCount = movements.filter(m => m.filterTags.includes('purchases')).length;
+
+    return {
+      supplier: supp,
+      credits: suppCredits,
+      totalBilled: Math.round(totalBilled * 100) / 100,
+      totalPaid: Math.round(totalPaid * 100) / 100,
+      currentDebt: Math.round(currentDebt * 100) / 100,
+      movements,
+      counts: {
+        all: movements.length,
+        payments: paymentsCount,
+        purchases: purchasesCount
+      }
+    };
+  }
+
+  buildSupplierPaymentsPdfHtml(supplierIdentifier) {
+    const report = this.getSupplierMovementsReport(supplierIdentifier);
+    if (!report) return null;
+
+    const { supplier: supp, credits = [], totalBilled, totalPaid, currentDebt, movements, counts } = report;
+    const allMovements = movements;
+    const store = this.data.store || {};
+    const storeName = this.escapeHtml(store.name || 'CHARLES JOYAS');
+    const legalName = this.escapeHtml(store.legalName || 'Inversiones Charles Joyas S.A.S');
+    const taxId = this.escapeHtml(store.taxId || '');
+    const addressLine = this.escapeHtml([store.address, store.addressExtra].filter(Boolean).join(' · '));
+    const phone = this.escapeHtml(store.phone || '');
+    const email = this.escapeHtml(store.email || '');
+    const rawLogo = store.branding?.logoUrl ? String(store.branding.logoUrl).trim() : '';
+    const safeLogo = (/^(https?:\/\/|data:image\/(png|jpe?g|webp|gif);base64,|\/|\.\/)/i.test(rawLogo)) ? this.escapeHtml(rawLogo) : '';
+    const logoHtml = safeLogo
+      ? `<img src="${safeLogo}" alt="${storeName}" class="cj-logo">`
+      : `<div class="cj-monogram">CJ</div>`;
+
+    const now = new Date();
+    const issuedDate = now.toLocaleDateString('es-CO', { year: 'numeric', month: '2-digit', day: '2-digit' });
+    const issuedTime = now.toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' });
+    const issuedBy = this.escapeHtml(this.currentUser?.name || store.cashier || 'Administración');
+    const docType = this.escapeHtml(supp.docType || (supp.nit && String(supp.nit).includes('-') ? 'NIT' : 'NIT/CC'));
+    const bankLine = (supp.bank || supp.accountNumber)
+      ? `${supp.bank || 'Banco'} (${supp.accountType || 'Cuenta'}: ${supp.accountNumber || '---'})`
+      : 'Sin datos bancarios';
+    const slugName = String(supp.name || 'Proveedor').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_|_$/g, '') || 'Proveedor';
+    const fileTitle = `Historial_Proveedor_${slugName}_Charles_Joyas_${now.toISOString().slice(0, 10)}`;
+
+    const movementsRowsHtml = allMovements.length === 0
+      ? `<tr><td colspan="8" class="cj-empty">Este proveedor aún no registra compras, pagos ni abonos.</td></tr>`
+      : allMovements.map((m, idx) => {
+          const rowClass = m.voided ? ' class="cj-voided"' : '';
+          const billedCell = m.billedAmount > 0 ? this.formatCurrency(m.billedAmount) : '—';
+          const paidCell = m.paidAmount > 0 ? this.formatCurrency(m.paidAmount) : (m.voided ? '$ 0' : '—');
+          const paidClass = m.paidAmount > 0 ? 'cj-amount' : 'cj-right cj-muted';
+          return `
+            <tr${rowClass}>
+              <td class="cj-num">${idx + 1}</td>
+              <td>
+                <div class="cj-date">${this.escapeHtml(m.date)}</div>
+                ${m.time ? `<div class="cj-sub">${this.escapeHtml(m.time)}</div>` : ''}
+              </td>
+              <td><span class="cj-badge cj-badge-${this.escapeHtml(m.badgeTone || 'indigo')}">${this.escapeHtml(m.typeLabel)}</span></td>
+              <td class="cj-mono">${this.escapeHtml(m.reference)}</td>
+              <td><span class="cj-method-pill">${this.escapeHtml(m.method)}</span></td>
+              <td><div class="cj-detail">${this.escapeHtml(m.detail)}</div></td>
+              <td class="cj-right cj-nowrap cj-billed">${billedCell}</td>
+              <td class="${paidClass}">${paidCell}</td>
+            </tr>
+          `;
+        }).join('');
+
+    const creditsSectionHtml = credits.length === 0 ? '' : `
+      <div class="cj-section">
+        <div class="cj-section-head">
+          <h2>Resumen de Créditos y Cuentas por Pagar</h2>
+          <span>${credits.length} registro(s)</span>
+        </div>
+        <table class="cj-table">
+          <thead>
+            <tr>
+              <th>Código</th>
+              <th>Fecha</th>
+              <th>Vencimiento</th>
+              <th>Estado</th>
+              <th class="cj-right">Total Crédito</th>
+              <th class="cj-right">Total Pagado</th>
+              <th class="cj-right">Saldo Pendiente</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${credits.map(cp => {
+              const bal = Math.max(0, Number(cp.pendingAmount) || 0);
+              const adjNote = Number(cp.adjustedAmount) > 0 ? ` (Ajuste: ${this.formatCurrency(cp.adjustedAmount)})` : '';
+              return `
+                <tr>
+                  <td class="cj-mono">${this.escapeHtml(cp.id || '---')}</td>
+                  <td>${this.escapeHtml(cp.date || cp.lastPurchaseDate || '---')}</td>
+                  <td>${this.escapeHtml(cp.dueDate || 'Sin fecha')}</td>
+                  <td><span class="cj-badge ${bal <= 0 ? 'cj-badge-emerald' : 'cj-badge-amber'}">${this.escapeHtml((cp.status || (bal <= 0 ? 'Pagado Total' : 'Pendiente')) + adjNote)}</span></td>
+                  <td class="cj-right">${this.formatCurrency(Number(cp.totalOwed) || 0)}</td>
+                  <td class="cj-right cj-paid-val">${this.formatCurrency(Number(cp.paidAmount) || 0)}</td>
+                  <td class="cj-right ${bal > 0 ? 'cj-debt-val' : 'cj-paid-val'}">${this.formatCurrency(bal)}</td>
+                </tr>
+              `;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+
+    const html = `<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <title>${this.escapeHtml(fileTitle)}</title>
+  <style>
+    @page { size: letter; margin: 12mm 14mm; }
+    * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; box-sizing: border-box; }
+    body { margin: 0; padding: 0; font-family: 'Segoe UI', 'Helvetica Neue', Arial, sans-serif; color: #0f172a; background: #ffffff; font-size: 11.5px; line-height: 1.42; }
+    .cj-sheet { width: 100%; max-width: 100%; margin: 0 auto; }
+    .cj-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding-bottom: 14px; border-bottom: 2.5px solid #b45309; }
+    .cj-brand { display: flex; align-items: center; gap: 12px; }
+    .cj-logo { max-height: 54px; max-width: 140px; object-fit: contain; border-radius: 6px; }
+    .cj-monogram { width: 48px; height: 48px; border-radius: 12px; background: linear-gradient(135deg, #0f172a, #1e293b); color: #fbbf24; font-family: Georgia, serif; font-weight: 800; font-size: 19px; display: flex; align-items: center; justify-content: center; letter-spacing: 1px; border: 1.5px solid #d97706; flex-shrink: 0; }
+    .cj-store-name { font-family: Georgia, serif; font-size: 20px; font-weight: 800; letter-spacing: 0.5px; color: #0f172a; line-height: 1.15; }
+    .cj-legal { font-size: 11px; font-weight: 700; color: #92400e; margin-top: 2px; }
+    .cj-meta { font-size: 10px; color: #475569; margin-top: 3px; }
+    .cj-doc-box { text-align: right; background: #fffbeb; border: 1px solid #fde68a; border-radius: 10px; padding: 8px 12px; flex-shrink: 0; }
+    .cj-doc-title { font-size: 12.5px; font-weight: 800; color: #92400e; letter-spacing: 0.4px; text-transform: uppercase; }
+    .cj-doc-sub { font-size: 10px; color: #475569; margin-top: 3px; }
+    .cj-client-card { margin-top: 14px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px 14px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 14px; }
+    .cj-field-label { font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.4px; color: #64748b; font-weight: 700; }
+    .cj-field-val { font-size: 11.5px; font-weight: 700; color: #0f172a; margin-top: 1px; word-break: break-word; }
+    .cj-kpis { margin-top: 12px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+    .cj-kpi { border: 1px solid #e2e8f0; border-radius: 10px; padding: 9px 11px; background: #ffffff; }
+    .cj-kpi-paid { background: #ecfdf5; border-color: #a7f3d0; }
+    .cj-kpi-debt { background: #fff1f2; border-color: #fecdd3; }
+    .cj-kpi-label { font-size: 9.5px; font-weight: 700; color: #64748b; text-transform: uppercase; }
+    .cj-kpi-val { font-size: 14px; font-weight: 800; color: #0f172a; margin-top: 3px; }
+    .cj-kpi-paid .cj-kpi-label, .cj-kpi-paid .cj-kpi-val { color: #047857; }
+    .cj-kpi-debt .cj-kpi-label, .cj-kpi-debt .cj-kpi-val { color: #be123c; }
+    .cj-section { margin-top: 16px; }
+    .cj-section-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }
+    .cj-section-head h2 { margin: 0; font-size: 12.5px; font-weight: 800; color: #0f172a; text-transform: uppercase; letter-spacing: 0.3px; }
+    .cj-section-head span { font-size: 10px; font-weight: 700; color: #64748b; }
+    .cj-table { width: 100%; table-layout: fixed; border-collapse: collapse; border: 1px solid #cbd5e1; }
+    .cj-table thead { display: table-header-group; }
+    .cj-table th { background: #0f172a; color: #f8fafc; font-size: 8.8px; text-transform: uppercase; letter-spacing: 0.3px; padding: 6px 5px; text-align: left; font-weight: 700; }
+    .cj-table td { padding: 6px 5px; border-bottom: 1px solid #e2e8f0; vertical-align: top; font-size: 9.8px; overflow-wrap: anywhere; word-break: break-word; }
+    .cj-table tbody tr:nth-child(even) { background: #f8fafc; }
+    .cj-table tr { break-inside: avoid; page-break-inside: avoid; }
+    .cj-table tfoot { display: table-row-group; }
+    .cj-table tfoot td { background: #ecfdf5; font-weight: 800; color: #065f46; border-top: 2px solid #10b981; padding: 7px 5px; font-size: 10px; }
+    .cj-num { text-align: center; color: #64748b; font-weight: 700; }
+    .cj-nowrap { white-space: nowrap; }
+    .cj-right { text-align: right; }
+    .cj-mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-weight: 700; color: #3730a3; font-size: 9px; overflow-wrap: anywhere; word-break: break-all; }
+    .cj-date { font-weight: 700; color: #0f172a; white-space: nowrap; }
+    .cj-detail { font-weight: 600; color: #0f172a; overflow-wrap: anywhere; word-break: break-word; }
+    .cj-sub { font-size: 8.8px; color: #64748b; margin-top: 1px; }
+    .cj-amount { text-align: right; white-space: nowrap; font-weight: 800; color: #059669; font-size: 9.8px; }
+    .cj-billed { font-weight: 700; color: #0f172a; font-size: 9.8px; }
+    .cj-muted { color: #64748b; }
+    .cj-voided td { opacity: 0.6; }
+    .cj-method-pill { display: inline-block; max-width: 100%; background: #f1f5f9; border: 1px solid #cbd5e1; color: #1e293b; border-radius: 5px; padding: 2px 5px; font-size: 9px; font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; word-break: break-word; }
+    .cj-paid-val { font-weight: 800; color: #059669; }
+    .cj-debt-val { font-weight: 800; color: #be123c; }
+    .cj-empty { text-align: center; padding: 18px 10px !important; color: #64748b; font-style: italic; }
+    .cj-badge { display: inline-block; max-width: 100%; padding: 2px 5px; border-radius: 999px; font-size: 8.8px; font-weight: 700; line-height: 1.25; }
+    .cj-badge-emerald { background: #d1fae5; color: #065f46; }
+    .cj-badge-indigo { background: #e0e7ff; color: #3730a3; }
+    .cj-badge-violet { background: #ede9fe; color: #5b21b6; }
+    .cj-badge-amber { background: #fef3c7; color: #92400e; }
+    .cj-badge-danger { background: #fee2e2; color: #991b1b; }
+    .cj-footer { margin-top: 18px; padding-top: 10px; border-top: 1px dashed #cbd5e1; display: flex; justify-content: space-between; font-size: 9.5px; color: #64748b; }
+  </style>
+</head>
+<body>
+  <div class="cj-sheet">
+    <div class="cj-header">
+      <div class="cj-brand">
+        ${logoHtml}
+        <div>
+          <div class="cj-store-name">${storeName}</div>
+          <div class="cj-legal">${legalName}</div>
+          <div class="cj-meta">
+            ${taxId ? `NIT ${taxId}` : ''}${taxId && addressLine ? ' · ' : ''}${addressLine}
+            ${(phone || email) ? `<br>${phone ? `Cel: ${phone}` : ''}${phone && email ? ' · ' : ''}${email}` : ''}
+          </div>
+        </div>
+      </div>
+      <div class="cj-doc-box">
+        <div class="cj-doc-title">Historial de Movimientos y Pagos</div>
+        <div class="cj-doc-sub">Proveedor: <b>${this.escapeHtml(supp.id)}</b></div>
+        <div class="cj-doc-sub">Emisión: ${this.escapeHtml(issuedDate)} ${this.escapeHtml(issuedTime)}</div>
+      </div>
+    </div>
+
+    <div class="cj-client-card">
+      <div>
+        <div class="cj-field-label">Proveedor / Razón Social</div>
+        <div class="cj-field-val">${this.escapeHtml(supp.name || '---')}</div>
+      </div>
+      <div>
+        <div class="cj-field-label">Identificación</div>
+        <div class="cj-field-val">${docType} ${this.escapeHtml(supp.nit || '---')}</div>
+      </div>
+      <div>
+        <div class="cj-field-label">Teléfono</div>
+        <div class="cj-field-val">${this.escapeHtml(supp.phone || '---')}</div>
+      </div>
+      <div>
+        <div class="cj-field-label">Email</div>
+        <div class="cj-field-val">${this.escapeHtml(supp.email || '---')}</div>
+      </div>
+      <div>
+        <div class="cj-field-label">Datos Bancarios</div>
+        <div class="cj-field-val">${this.escapeHtml(bankLine)}</div>
+      </div>
+      <div>
+        <div class="cj-field-label">Estado de Cuenta</div>
+        <div class="cj-field-val">${currentDebt > 0 ? 'Con Saldo Pendiente' : 'Al Día'} (${this.escapeHtml(supp.status || 'Active')})</div>
+      </div>
+    </div>
+
+    <div class="cj-kpis">
+      <div class="cj-kpi">
+        <div class="cj-kpi-label">Total Comprado / Facturado</div>
+        <div class="cj-kpi-val">${this.formatCurrency(totalBilled)}</div>
+      </div>
+      <div class="cj-kpi cj-kpi-paid">
+        <div class="cj-kpi-label">Total Pagado / Abonado</div>
+        <div class="cj-kpi-val">${this.formatCurrency(totalPaid)}</div>
+      </div>
+      <div class="cj-kpi ${currentDebt > 0 ? 'cj-kpi-debt' : 'cj-kpi-paid'}">
+        <div class="cj-kpi-label">Saldo Pendiente</div>
+        <div class="cj-kpi-val">${this.formatCurrency(currentDebt)}</div>
+      </div>
+      <div class="cj-kpi">
+        <div class="cj-kpi-label">Movimientos</div>
+        <div class="cj-kpi-val">${counts.purchases} compras · ${counts.payments} pagos</div>
+        <div class="cj-sub">${allMovements.length} registro(s) totales</div>
+      </div>
+    </div>
+
+    <div class="cj-section">
+      <div class="cj-section-head">
+        <h2>Detalle Completo de Compras, Pagos y Abonos al Proveedor</h2>
+        <span>${allMovements.length} movimiento(s) · ${counts.payments} pago(s)/abono(s)</span>
+      </div>
+      <table class="cj-table">
+        <colgroup>
+          <col style="width:4%;">
+          <col style="width:11%;">
+          <col style="width:13%;">
+          <col style="width:15%;">
+          <col style="width:12%;">
+          <col style="width:19%;">
+          <col style="width:13%;">
+          <col style="width:13%;">
+        </colgroup>
+        <thead>
+          <tr>
+            <th style="text-align:center;">#</th>
+            <th>Fecha &amp; Hora</th>
+            <th>Tipo</th>
+            <th>Comprobante</th>
+            <th>Forma / Método</th>
+            <th>Detalle / Producto</th>
+            <th class="cj-right">Comprado</th>
+            <th class="cj-right">Pagado</th>
+          </tr>
+        </thead>
+        <tbody>${movementsRowsHtml}</tbody>
+        <tfoot>
+          <tr>
+            <td colspan="6" class="cj-right">TOTALES CONSOLIDADOS DEL PROVEEDOR:</td>
+            <td class="cj-right cj-nowrap">${this.formatCurrency(totalBilled)}</td>
+            <td class="cj-right cj-nowrap">${this.formatCurrency(totalPaid)}</td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+
+    ${creditsSectionHtml}
+
+    <div class="cj-footer">
+      <span>Generado por ${storeName} · ${legalName}</span>
+      <span>Emitido por: ${issuedBy} · ${this.escapeHtml(issuedDate)} ${this.escapeHtml(issuedTime)}</span>
+    </div>
+  </div>
+</body>
+</html>`;
+
+    return { html, filename: fileTitle, report };
+  }
+
+  async exportSupplierPaymentsPdf(supplierIdentifier) {
+    const built = this.buildSupplierPaymentsPdfHtml(supplierIdentifier);
+    if (!built) {
+      this.showToast('No se encontró el proveedor para exportar su historial.', 'warning');
+      return false;
+    }
+
+    if (typeof document === 'undefined' || typeof document.createElement !== 'function' || !document.body) {
+      return built;
+    }
+
+    let printIframe = document.getElementById('supplier-pdf-print-iframe');
+    if (!printIframe) {
+      printIframe = document.createElement('iframe');
+      printIframe.id = 'supplier-pdf-print-iframe';
+      printIframe.setAttribute('aria-hidden', 'true');
+      document.body.appendChild(printIframe);
+    }
+    printIframe.setAttribute('style', 'position:fixed; right:-9999px; bottom:-9999px; width:820px; height:1000px; border:0; opacity:0; pointer-events:none;');
+
+    const doc = printIframe.contentDocument || printIframe.contentWindow?.document;
+    if (!doc) {
+      this.showToast('No se pudo preparar la vista de exportación PDF.', 'danger');
+      return false;
+    }
+
+    doc.open();
+    doc.write(built.html);
+    doc.close();
+
+    const prevTitle = document.title;
+    try {
+      const pendingImages = Array.from(doc.images || []).filter(image => !image.complete);
+      if (pendingImages.length) {
+        const imageWait = pendingImages.some(image => String(image.src || '').includes('/api/branding/logo?')) ? 15000 : 750;
+        await Promise.race([
+          Promise.allSettled(pendingImages.map(image => image.decode())),
+          new Promise(resolve => setTimeout(resolve, imageWait))
+        ]);
+      }
+      document.title = built.filename;
+      printIframe.contentWindow.focus();
+      printIframe.contentWindow.print();
+      this.showToast('Historial de proveedor listo: selecciona "Guardar como PDF" en la ventana de impresión.', 'success');
+      return true;
+    } catch (err) {
+      console.warn('Supplier PDF iframe print failed, falling back to window.print():', err);
+      window.print();
+      return true;
+    } finally {
+      document.title = prevTitle;
+    }
+  }
+
+  openSupplierMovementsModal(supplierId, filter = 'all') {
+    this._currentSupplierMovementsId = supplierId;
+    this._currentSupplierMovementsFilter = filter || 'all';
+    if (!this.renderSupplierMovementsModal()) {
+      this.showToast('No se encontró el proveedor seleccionado.', 'warning');
+      return;
+    }
+    this.openModal('supplier-movements-modal');
+  }
+
+  setSupplierMovementsFilter(filter) {
+    this._currentSupplierMovementsFilter = filter || 'all';
+    this.renderSupplierMovementsModal();
+  }
+
+  renderSupplierMovementsModal() {
+    const report = this.getSupplierMovementsReport(this._currentSupplierMovementsId);
+    if (!report) return false;
+
+    const { supplier: supp, totalBilled, totalPaid, currentDebt, movements, counts } = report;
+    const filter = this._currentSupplierMovementsFilter || 'all';
+
+    const titleEl = document.getElementById('supp-mov-modal-title');
+    if (titleEl) titleEl.textContent = `Movimientos & Pagos: ${supp.name} (${supp.id})`;
+
+    const subEl = document.getElementById('supp-mov-modal-subtitle');
+    if (subEl) {
+      const docPart = supp.nit ? `${supp.docType || 'NIT'} ${supp.nit}` : 'Sin NIT/CC';
+      const phonePart = supp.phone ? `Tel: ${supp.phone}` : 'Sin teléfono';
+      const bankPart = (supp.bank || supp.accountNumber) ? `${supp.bank || 'Banco'} ${supp.accountNumber || ''}`.trim() : 'Sin cuenta bancaria';
+      subEl.textContent = `${docPart} · ${phonePart} · ${bankPart}`;
+    }
+
+    const billedEl = document.getElementById('supp-mov-total-billed');
+    if (billedEl) billedEl.textContent = this.formatCurrency(totalBilled);
+
+    const paidEl = document.getElementById('supp-mov-total-paid');
+    if (paidEl) paidEl.textContent = this.formatCurrency(totalPaid);
+
+    const debtEl = document.getElementById('supp-mov-pending-balance');
+    if (debtEl) {
+      debtEl.textContent = this.formatCurrency(currentDebt);
+      debtEl.style.color = currentDebt > 0 ? 'var(--rose-text, #e11d48)' : 'var(--emerald-text, #10B981)';
+    }
+
+    const countsEl = document.getElementById('supp-mov-summary-counts');
+    if (countsEl) countsEl.textContent = `${counts.purchases} compras · ${counts.payments} pagos`;
+
+    const countAllEl = document.getElementById('supp-mov-count-all');
+    const countPayEl = document.getElementById('supp-mov-count-payments');
+    const countPurEl = document.getElementById('supp-mov-count-purchases');
+    if (countAllEl) countAllEl.textContent = String(counts.all);
+    if (countPayEl) countPayEl.textContent = String(counts.payments);
+    if (countPurEl) countPurEl.textContent = String(counts.purchases);
+
+    const tabMap = {
+      all: document.getElementById('supp-mov-tab-all'),
+      payments: document.getElementById('supp-mov-tab-payments'),
+      purchases: document.getElementById('supp-mov-tab-purchases')
+    };
+    Object.entries(tabMap).forEach(([key, btn]) => {
+      if (!btn) return;
+      if (key === filter) {
+        btn.classList.add('btn-primary');
+        btn.classList.remove('btn-secondary');
+      } else {
+        btn.classList.add('btn-secondary');
+        btn.classList.remove('btn-primary');
+      }
+    });
+
+    const filtered = movements.filter(m => m.filterTags.includes(filter));
+    const tbody = document.getElementById('supp-mov-tbody');
+    if (tbody) {
+      if (filtered.length === 0) {
+        const emptyTitle = filter === 'payments'
+          ? 'Este proveedor aún no registra pagos ni abonos.'
+          : (filter === 'purchases' ? 'Este proveedor aún no registra compras ni créditos.' : 'Este proveedor aún no tiene movimientos registrados.');
+        tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding:2rem 1rem; color:var(--text-muted);"><div style="font-size:1.4rem; margin-bottom:0.35rem;">📭</div><div style="font-weight:700; color:var(--text-main);">${emptyTitle}</div><div style="font-size:0.8rem; margin-top:0.2rem;">Las órdenes de compra, pagos de contado y abonos a cartera del proveedor aparecerán aquí cronológicamente.</div></td></tr>`;
+      } else {
+        const badgeStyles = {
+          emerald: 'background:rgba(16,185,129,0.14); color:#059669;',
+          indigo: 'background:rgba(99,102,241,0.14); color:#4F46E5;',
+          violet: 'background:rgba(139,92,246,0.14); color:#7C3AED;',
+          amber: 'background:rgba(245,158,11,0.15); color:#D97706;',
+          danger: 'background:rgba(239,68,68,0.14); color:#DC2626;'
+        };
+        tbody.innerHTML = filtered.map(m => {
+          const style = badgeStyles[m.badgeTone] || badgeStyles.indigo;
+          const rowOpacity = m.voided ? 'opacity:0.65;' : '';
+          const billedCell = m.billedAmount > 0
+            ? `<span style="font-weight:700; color:var(--text-main);">${this.formatCurrency(m.billedAmount)}</span>`
+            : `<span style="color:var(--text-muted);">—</span>`;
+          const paidCell = m.paidAmount > 0
+            ? `<span style="font-weight:800; color:var(--emerald-text, #10B981);">${this.formatCurrency(m.paidAmount)}</span>`
+            : `<span style="color:var(--text-muted);">${m.voided ? '$ 0' : '—'}</span>`;
+
+          return `
+            <tr style="${rowOpacity}">
+              <td style="padding:8px 10px; white-space:nowrap;">
+                <div style="font-weight:600; color:var(--text-main);">${this.escapeHtml(m.date)}</div>
+                ${m.time ? `<div style="font-size:0.72rem; color:var(--text-muted); font-family:monospace;">${this.escapeHtml(m.time)}</div>` : ''}
+              </td>
+              <td style="padding:8px 10px; white-space:nowrap;">
+                <span class="badge" style="${style} font-weight:700; font-size:0.7rem;">${this.escapeHtml(m.typeLabel)}</span>
+              </td>
+              <td style="padding:8px 10px; font-family:monospace; font-weight:700; color:var(--primary-indigo); white-space:nowrap;">${this.escapeHtml(m.reference)}</td>
+              <td style="padding:8px 10px; min-width:190px;">${this.escapeHtml(m.detail)}</td>
+              <td style="padding:8px 10px; font-size:0.78rem; color:var(--text-muted);">${this.escapeHtml(m.method)}</td>
+              <td style="padding:8px 10px; text-align:right; white-space:nowrap;">${billedCell}</td>
+              <td style="padding:8px 10px; text-align:right; white-space:nowrap;">${paidCell}</td>
+            </tr>
+          `;
+        }).join('');
+      }
+    }
+
+    const abonoBtn = document.getElementById('supp-mov-abono-btn');
+    if (abonoBtn) {
+      const canPay = this.isAdminUser() || this.canPerformAction('create', 'supplier_payment');
+      if (currentDebt > 0 && canPay) {
+        abonoBtn.style.display = 'inline-flex';
+        abonoBtn.onclick = () => {
+          this.closeModal('supplier-movements-modal');
+          this.openAbonoModalByEntity('supplier', supp.id);
+        };
+      } else {
+        abonoBtn.style.display = 'none';
+      }
+    }
+
+    return true;
   }
 
   exportSuppliersExcel() {

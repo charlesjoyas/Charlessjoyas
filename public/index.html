@@ -1015,6 +1015,19 @@
                 <button class="btn btn-primary" id="open-supplier-modal-btn">+ Nuevo Proveedor</button>
               </div>
             </div>
+            <!-- BARRA DE BÚSQUEDA DE PROVEEDORES -->
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem; margin-bottom:1rem; background:var(--canvas-bg); padding:0.65rem 0.9rem; border-radius:var(--radius-md); border:1px solid var(--border-color);">
+              <div style="position:relative; flex:1; min-width:240px; max-width:460px;">
+                <input type="text" id="suppliers-search-input" class="form-input" placeholder="Buscar proveedor por nombre, NIT/CC, ID, teléfono, email o banco..." style="padding:0.4rem 0.75rem 0.4rem 2rem; font-size:0.84rem; height:36px; width:100%; border-radius:8px;" oninput="app.onSuppliersSearch(this.value)">
+                <span style="position:absolute; left:0.65rem; top:50%; transform:translateY(-50%); font-size:0.85rem; color:var(--text-muted); pointer-events:none;">🔍</span>
+              </div>
+              <div style="display:flex; align-items:center; gap:0.6rem; flex-wrap:wrap;">
+                <span id="suppliers-count-badge" class="badge" style="background:rgba(99,102,241,0.1); color:var(--primary-indigo); font-weight:700; padding:4px 10px;">0 proveedores</span>
+                <button type="button" class="btn btn-secondary text-xs" onclick="app.resetSuppliersSearch()" style="height:32px; padding:0 0.75rem; font-weight:600; display:inline-flex; align-items:center; gap:0.3rem;" title="Limpiar búsqueda y ver todos los proveedores">
+                  🔄 Limpiar
+                </button>
+              </div>
+            </div>
             <div class="table-wrapper">
               <div class="table-container">
                 <table class="data-table">
@@ -5437,6 +5450,85 @@
           </button>
           <button type="button" id="cust-mov-abono-btn" class="btn btn-primary text-xs" style="display:none; align-items:center; gap:6px; font-weight:700;">
             <span>💳 Registrar Abono a este Cliente</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: HISTORIAL DE MOVIMIENTOS Y PAGOS POR PROVEEDOR -->
+  <div class="modal-backdrop" id="supplier-movements-modal">
+    <div class="modal-card" style="max-width: 960px; width: 95%;">
+      <div class="modal-header">
+        <div style="display:flex; align-items:center; gap:0.75rem;">
+          <div style="width:40px; height:40px; border-radius:var(--radius-md); background:rgba(99,102,241,0.14); color:var(--primary-indigo); display:flex; align-items:center; justify-content:center; font-size:1.2rem;">🏭</div>
+          <div>
+            <h3 class="modal-title" id="supp-mov-modal-title">Movimientos del Proveedor</h3>
+            <p class="modal-subtitle" id="supp-mov-modal-subtitle">Historial completo de compras, pagos directos y abonos realizados al proveedor.</p>
+          </div>
+        </div>
+        <button class="modal-close-btn" onclick="app.closeModal('supplier-movements-modal')">&times;</button>
+      </div>
+      <div class="modal-body" style="padding:1.25rem;">
+        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap:0.75rem; margin-bottom:1.1rem;">
+          <div style="background:var(--canvas-bg); border:1px solid var(--border-color); padding:0.75rem 1rem; border-radius:var(--radius-md);">
+            <div style="font-size:0.75rem; color:var(--text-muted); font-weight:600;">Total Comprado / Facturado:</div>
+            <div id="supp-mov-total-billed" style="font-size:1.15rem; font-weight:800; color:var(--text-main); margin-top:2px;">$ 0</div>
+          </div>
+          <div style="background:rgba(16,185,129,0.06); border:1px solid rgba(16,185,129,0.25); padding:0.75rem 1rem; border-radius:var(--radius-md);">
+            <div style="font-size:0.75rem; color:var(--emerald-text, #10B981); font-weight:600;">Total Pagado / Abonado:</div>
+            <div id="supp-mov-total-paid" style="font-size:1.15rem; font-weight:800; color:var(--emerald-text, #10B981); margin-top:2px;">$ 0</div>
+          </div>
+          <div style="background:rgba(225,29,72,0.06); border:1px solid rgba(225,29,72,0.22); padding:0.75rem 1rem; border-radius:var(--radius-md);">
+            <div style="font-size:0.75rem; color:var(--rose-text, #e11d48); font-weight:600;">Saldo Pendiente por Pagar:</div>
+            <div id="supp-mov-pending-balance" style="font-size:1.15rem; font-weight:800; color:var(--rose-text, #e11d48); margin-top:2px;">$ 0</div>
+          </div>
+          <div style="background:var(--canvas-bg); border:1px solid var(--border-color); padding:0.75rem 1rem; border-radius:var(--radius-md);">
+            <div style="font-size:0.75rem; color:var(--text-muted); font-weight:600;">Compras &amp; Pagos:</div>
+            <div id="supp-mov-summary-counts" style="font-size:1.05rem; font-weight:800; color:var(--primary-indigo); margin-top:2px;">0 compras · 0 pagos</div>
+          </div>
+        </div>
+
+        <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.85rem;">
+          <div style="display:flex; align-items:center; gap:0.45rem; flex-wrap:wrap;">
+            <button type="button" id="supp-mov-tab-all" class="btn btn-primary text-xs" style="padding:5px 11px; font-weight:700;" onclick="app.setSupplierMovementsFilter('all')">
+              📋 Todos (<span id="supp-mov-count-all">0</span>)
+            </button>
+            <button type="button" id="supp-mov-tab-payments" class="btn btn-secondary text-xs" style="padding:5px 11px; font-weight:700;" onclick="app.setSupplierMovementsFilter('payments')">
+              💵 Pagos y Abonos (<span id="supp-mov-count-payments">0</span>)
+            </button>
+            <button type="button" id="supp-mov-tab-purchases" class="btn btn-secondary text-xs" style="padding:5px 11px; font-weight:700;" onclick="app.setSupplierMovementsFilter('purchases')">
+              📦 Compras y Créditos (<span id="supp-mov-count-purchases">0</span>)
+            </button>
+          </div>
+          <span class="text-xs" style="color:var(--text-muted);">Ordenado del movimiento más reciente al más antiguo</span>
+        </div>
+
+        <div class="table-container" style="max-height: 360px; overflow-y:auto; border:1px solid var(--border-color); border-radius:var(--radius-md);">
+          <table class="data-table" style="font-size:0.82rem; margin:0;">
+            <thead>
+              <tr>
+                <th style="padding:8px 10px;">Fecha &amp; Hora</th>
+                <th style="padding:8px 10px;">Tipo</th>
+                <th style="padding:8px 10px;">Comprobante</th>
+                <th style="padding:8px 10px;">Detalle / Producto / Ref.</th>
+                <th style="padding:8px 10px;">Método / Cuenta</th>
+                <th style="padding:8px 10px; text-align:right;">Comprado</th>
+                <th style="padding:8px 10px; text-align:right;">Pagado</th>
+              </tr>
+            </thead>
+            <tbody id="supp-mov-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="modal-footer" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; padding:1rem 1.25rem; border-top:1px solid var(--border-color);">
+        <button type="button" class="btn btn-secondary text-xs" onclick="app.closeModal('supplier-movements-modal')">Cerrar</button>
+        <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
+          <button type="button" id="supp-mov-pdf-btn" class="btn btn-secondary text-xs" style="display:inline-flex; align-items:center; gap:6px; font-weight:700;" onclick="app.exportSupplierPaymentsPdf(app._currentSupplierMovementsId)">
+            <span>📄 Exportar Movimientos PDF</span>
+          </button>
+          <button type="button" id="supp-mov-abono-btn" class="btn btn-primary text-xs" style="display:none; align-items:center; gap:6px; font-weight:700;">
+            <span>💳 Registrar Pago a este Proveedor</span>
           </button>
         </div>
       </div>
