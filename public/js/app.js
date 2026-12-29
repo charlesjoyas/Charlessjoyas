@@ -18,6 +18,7 @@ class NexusApp {
     this.inventoryStockFilter = 'all';
     this.inventoryRenderLimit = 60;
     this.posRenderLimit = 60;
+    this.tableRenderLimits = {};
     this.activeCashShiftTab = 'current';
     this.cashShiftHistoryPeriod = 'all';
     this.cashShiftHistoryCustomStart = '';
@@ -2370,6 +2371,20 @@ class NexusApp {
     }
 
     if (subViewId === 'productos') this.inventoryRenderLimit = 60;
+    const subViewLimitMap = {
+      clientes: 'customers',
+      proveedores: 'suppliers',
+      gastos: 'expenses',
+      ventas: 'finVentas',
+      comprar: 'finCompras',
+      creditos_clientes: 'creditosClientes',
+      creditos_proveedores: 'creditosProveedores',
+      abonos_ventas: 'abonosVentas',
+      abonos_compras: 'abonosCompras'
+    };
+    if (subViewLimitMap[subViewId]) {
+      this.resetTableRenderLimit(subViewLimitMap[subViewId], 60);
+    }
     this.renderSubViewContent(parentViewId, subViewId);
 
     setTimeout(() => {
@@ -6527,15 +6542,27 @@ class NexusApp {
   renderCustomersTable() {
     const tbody = document.getElementById('customers-tbody');
     if (!tbody) return;
-    if (!this.data.customers || this.data.customers.length === 0) {
+    const customers = this.data.customers || [];
+    if (customers.length === 0) {
       tbody.innerHTML = `<tr><td colspan="11" style="text-align:center; padding:2.5rem 1rem; color:var(--text-muted);"><div style="font-size:1.5rem; margin-bottom:0.5rem;">👥</div><div style="font-weight:600;">No hay clientes registrados</div><div style="font-size:0.8rem; margin-top:0.25rem;">Haga clic en "+ Nuevo Cliente" para registrar su primer cliente.</div></td></tr>`;
       return;
     }
     const canEditCust = this.canPerformAction('edit', 'customer');
     const canDeleteCust = this.canPerformAction('delete', 'customer');
     const canCrm = this.hasPermission('crm', null);
+    const visibleCustomers = customers.slice(0, this.getTableRenderLimit('customers', 60));
+    const loadMoreHtml = this.buildLoadMoreRowHtml({
+      rowId: 'customers-load-more-row',
+      colspan: 11,
+      visibleCount: visibleCustomers.length,
+      totalCount: customers.length,
+      itemLabel: 'clientes',
+      key: 'customers',
+      renderFnName: 'renderCustomersTable',
+      step: 60
+    });
 
-    tbody.innerHTML = this.data.customers.map(c => {
+    tbody.innerHTML = visibleCustomers.map(c => {
       const crmBtn = (canCrm && c.phone && String(c.phone).replace(/\D/g, '').length >= 7)
         ? `<button type="button" class="btn btn-secondary text-xs" style="padding:3px 8px;" onclick="app.openCustomerInCrm('${this.escapeHtml(c.id)}')" title="Abrir chat en CRM">💬 CRM</button>`
         : '';
@@ -6585,7 +6612,7 @@ class NexusApp {
           <td>${actionHtml}</td>
         </tr>
       `;
-    }).join('');
+    }).join('') + loadMoreHtml;
   }
 
   getCustomerMovementsReport(customerIdentifier) {
@@ -7978,11 +8005,13 @@ class NexusApp {
 
   onSuppliersSearch(query) {
     this.suppliersSearch = String(query || '').trim();
+    this.resetTableRenderLimit('suppliers', 60);
     this.renderSuppliersTable();
   }
 
   resetSuppliersSearch() {
     this.suppliersSearch = '';
+    this.resetTableRenderLimit('suppliers', 60);
     const input = document.getElementById('suppliers-search-input');
     if (input) input.value = '';
     this.renderSuppliersTable();
@@ -8029,8 +8058,19 @@ class NexusApp {
 
     const canEditSupp = this.canPerformAction('edit', 'supplier');
     const canDeleteSupp = this.canPerformAction('delete', 'supplier');
+    const visibleSuppliers = filteredSuppliers.slice(0, this.getTableRenderLimit('suppliers', 60));
+    const loadMoreHtml = this.buildLoadMoreRowHtml({
+      rowId: 'suppliers-load-more-row',
+      colspan: 10,
+      visibleCount: visibleSuppliers.length,
+      totalCount: filteredSuppliers.length,
+      itemLabel: 'proveedores',
+      key: 'suppliers',
+      renderFnName: 'renderSuppliersTable',
+      step: 60
+    });
 
-    tbody.innerHTML = filteredSuppliers.map(s => {
+    tbody.innerHTML = visibleSuppliers.map(s => {
       const movBtn = `<button type="button" class="btn btn-secondary text-xs" style="padding:3px 9px; font-weight:600;" onclick="app.openSupplierMovementsModal('${this.escapeJsAttr(s.id)}')" title="Ver movimientos, compras y abonos del proveedor">📋 Movimientos</button>`;
       const pdfBtn = `<button type="button" class="btn btn-secondary text-xs" style="padding:3px 9px; font-weight:600;" onclick="app.exportSupplierPaymentsPdf('${this.escapeJsAttr(s.id)}')" title="Exportar historial completo del proveedor en PDF">📄 PDF Movimientos</button>`;
       const pagarBtn = s.creditBalance > 0 ? `<button class="btn btn-primary text-xs" style="padding:3px 10px;" onclick="app.openAbonoModalByEntity('supplier', '${this.escapeHtml(s.id)}')">💳 Pagar</button>` : '';
@@ -8064,7 +8104,7 @@ class NexusApp {
           <td>${actionHtml}</td>
         </tr>
       `;
-    }).join('');
+    }).join('') + loadMoreHtml;
   }
 
   getSupplierMovementsReport(supplierIdentifier) {
@@ -9490,14 +9530,26 @@ class NexusApp {
   renderExpensesTable() {
     const tbody = document.getElementById('expenses-tbody');
     if (!tbody) return;
-    if (!this.data.expenses || this.data.expenses.length === 0) {
+    const expenses = this.data.expenses || [];
+    if (expenses.length === 0) {
       tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding:2.5rem 1rem; color:var(--text-muted);"><div style="font-size:1.5rem; margin-bottom:0.5rem;">💸</div><div style="font-weight:600;">No hay gastos operativos registrados</div><div style="font-size:0.8rem; margin-top:0.25rem;">Haga clic en "+ Registrar Gasto" para ingresar un nuevo gasto.</div></td></tr>`;
       return;
     }
     const canEditExp = this.canPerformAction('edit', 'expense');
     const canDeleteExp = this.canPerformAction('delete', 'expense');
+    const visibleExpenses = expenses.slice(0, this.getTableRenderLimit('expenses', 60));
+    const loadMoreHtml = this.buildLoadMoreRowHtml({
+      rowId: 'expenses-load-more-row',
+      colspan: 8,
+      visibleCount: visibleExpenses.length,
+      totalCount: expenses.length,
+      itemLabel: 'gastos',
+      key: 'expenses',
+      renderFnName: 'renderExpensesTable',
+      step: 60
+    });
 
-    tbody.innerHTML = this.data.expenses.map(e => {
+    tbody.innerHTML = visibleExpenses.map(e => {
       const safeExpIdJs = this.escapeJsAttr(e.id);
       const editBtn = canEditExp ? `<button class="btn-action-edit" onclick="app.openEditExpenseModal('${safeExpIdJs}')">Editar</button>` : '';
       const deleteBtn = canDeleteExp ? `<button class="btn-action-delete" onclick="app.deleteExpense('${safeExpIdJs}')">Eliminar</button>` : '';
@@ -9525,7 +9577,7 @@ class NexusApp {
           <td>${actionHtml}</td>
         </tr>
       `;
-    }).join('');
+    }).join('') + loadMoreHtml;
   }
 
   exportExpensesExcel() {
@@ -10881,6 +10933,7 @@ class NexusApp {
 
   setFinVentasPeriod(period, btnEl) {
     this.finVentasPeriod = period;
+    this.resetTableRenderLimit('finVentas', 60);
     const pills = document.querySelectorAll('#fin-ventas-period-pills .finanzas-period-pill');
     pills.forEach(p => p.classList.remove('active'));
     if (btnEl) {
@@ -10976,6 +11029,7 @@ class NexusApp {
     this.finVentasDateFrom = fromVal;
     this.finVentasDateTo = toVal;
     this.finVentasPeriod = 'custom';
+    this.resetTableRenderLimit('finVentas', 60);
 
     const pills = document.querySelectorAll('#fin-ventas-period-pills .finanzas-period-pill');
     pills.forEach(p => p.classList.remove('active'));
@@ -10997,6 +11051,7 @@ class NexusApp {
     this.finVentasDateFrom = fromVal || toVal;
     this.finVentasDateTo = toVal || fromVal;
     this.finVentasPeriod = 'custom';
+    this.resetTableRenderLimit('finVentas', 60);
 
     const pills = document.querySelectorAll('#fin-ventas-period-pills .finanzas-period-pill');
     pills.forEach(p => p.classList.remove('active'));
@@ -11012,6 +11067,7 @@ class NexusApp {
     this.finVentasDateFrom = '';
     this.finVentasDateTo = '';
     this.finVentasSearch = '';
+    this.resetTableRenderLimit('finVentas', 60);
 
     const fromInput = document.getElementById('fin-ventas-date-from');
     const toInput = document.getElementById('fin-ventas-date-to');
@@ -11031,6 +11087,7 @@ class NexusApp {
 
   onFinVentasSearch(query) {
     this.finVentasSearch = String(query || '').trim();
+    this.resetTableRenderLimit('finVentas', 60);
     this.renderFinVentasTable();
   }
 
@@ -11212,7 +11269,19 @@ class NexusApp {
       return;
     }
 
-    tbody.innerHTML = txs.map(tx => {
+    const visibleTxs = txs.slice(0, this.getTableRenderLimit('finVentas', 60));
+    const loadMoreHtml = this.buildLoadMoreRowHtml({
+      rowId: 'fin-ventas-load-more-row',
+      colspan: 10,
+      visibleCount: visibleTxs.length,
+      totalCount: txs.length,
+      itemLabel: 'ventas',
+      key: 'finVentas',
+      renderFnName: 'renderFinVentasTable',
+      step: 60
+    });
+
+    tbody.innerHTML = visibleTxs.map(tx => {
       const dateDisplay = tx.date ? `
         <div style="font-weight:600; color:var(--text-main); font-size:0.86rem; line-height:1.2;">${this.escapeHtml(tx.date)}</div>
         <div class="text-xs" style="color:var(--text-muted); font-family:monospace; margin-top:2px;">${this.escapeHtml(tx.time || '')}</div>
@@ -11266,7 +11335,7 @@ class NexusApp {
         </td>
       </tr>
     `;
-    }).join('');
+    }).join('') + loadMoreHtml;
   }
 
   async revertSale(txId) {
@@ -11599,13 +11668,25 @@ class NexusApp {
   renderFinComprasTable() {
     const tbody = document.getElementById('fin-compras-tbody');
     if (!tbody) return;
-    if (!this.data.purchases || this.data.purchases.length === 0) {
+    const purchases = this.data.purchases || [];
+    if (purchases.length === 0) {
       tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding:2.5rem 1rem; color:var(--text-muted);"><div style="font-size:1.5rem; margin-bottom:0.5rem;">📦</div><div style="font-weight:600;">No hay órdenes de compra registradas</div><div style="font-size:0.8rem; margin-top:0.25rem;">Haga clic en "+ Nueva Orden de Compra" para registrar una entrada de stock.</div></td></tr>`;
       return;
     }
     const canDeletePO = this.isAdminUser();
+    const visiblePurchases = purchases.slice(0, this.getTableRenderLimit('finCompras', 60));
+    const loadMoreHtml = this.buildLoadMoreRowHtml({
+      rowId: 'fin-compras-load-more-row',
+      colspan: 8,
+      visibleCount: visiblePurchases.length,
+      totalCount: purchases.length,
+      itemLabel: 'compras',
+      key: 'finCompras',
+      renderFnName: 'renderFinComprasTable',
+      step: 60
+    });
 
-    tbody.innerHTML = this.data.purchases.map(po => {
+    tbody.innerHTML = visiblePurchases.map(po => {
       const qty = po.quantity !== undefined ? po.quantity : (po.itemsCount || 1);
       const totalGrams = Number(po.totalGrams) || 0;
       const unitCost = Number(po.unitCost) || 0;
@@ -11665,7 +11746,7 @@ class NexusApp {
           <td>${actionHtml}</td>
         </tr>
       `;
-    }).join('');
+    }).join('') + loadMoreHtml;
   }
 
   async markPurchaseAsPaid(id) {
@@ -11679,6 +11760,7 @@ class NexusApp {
 
   setCustomerCreditFilter(filter, btnEl) {
     this.currentCustomerCreditFilter = filter || 'all';
+    this.resetTableRenderLimit('creditosClientes', 60);
     const btnAll = document.getElementById('cust-cred-tab-all');
     const btnPending = document.getElementById('cust-cred-tab-pending');
     const btnPaid = document.getElementById('cust-cred-tab-paid');
@@ -11699,6 +11781,7 @@ class NexusApp {
   }
 
   filterCustomerCreditsTable() {
+    this.resetTableRenderLimit('creditosClientes', 60);
     this.renderFinCreditosClientesTable();
   }
 
@@ -12022,7 +12105,19 @@ class NexusApp {
       return;
     }
 
-    tbody.innerHTML = filtered.map(cc => {
+    const visibleCredits = filtered.slice(0, this.getTableRenderLimit('creditosClientes', 60));
+    const loadMoreHtml = this.buildLoadMoreRowHtml({
+      rowId: 'fin-cred-cli-load-more-row',
+      colspan: 7,
+      visibleCount: visibleCredits.length,
+      totalCount: filtered.length,
+      itemLabel: 'créditos',
+      key: 'creditosClientes',
+      renderFnName: 'renderFinCreditosClientesTable',
+      step: 60
+    });
+
+    tbody.innerHTML = visibleCredits.map(cc => {
       let badgeStyle = '';
       let badgeClass = 'badge-warning';
       let statusLabel = this.escapeHtml(cc.status);
@@ -12066,11 +12161,12 @@ class NexusApp {
           </td>
         </tr>
       `;
-    }).join('');
+    }).join('') + loadMoreHtml;
   }
 
   setSupplierCreditFilter(filter, btnEl) {
     this.currentSupplierCreditFilter = filter || 'pending';
+    this.resetTableRenderLimit('creditosProveedores', 60);
     const btnPending = document.getElementById('supp-cred-tab-pending');
     const btnPaid = document.getElementById('supp-cred-tab-paid');
     const btnAll = document.getElementById('supp-cred-tab-all');
@@ -12093,6 +12189,7 @@ class NexusApp {
   }
 
   filterSupplierCreditsTable() {
+    this.resetTableRenderLimit('creditosProveedores', 60);
     this.renderFinCreditosProveedoresTable();
   }
 
@@ -12185,7 +12282,19 @@ class NexusApp {
       return (b.lastPurchaseDate || b.date || '').localeCompare(a.lastPurchaseDate || a.date || '');
     });
 
-    tbody.innerHTML = filtered.map(cp => {
+    const visibleCredits = filtered.slice(0, this.getTableRenderLimit('creditosProveedores', 60));
+    const loadMoreHtml = this.buildLoadMoreRowHtml({
+      rowId: 'fin-cred-prv-load-more-row',
+      colspan: 9,
+      visibleCount: visibleCredits.length,
+      totalCount: filtered.length,
+      itemLabel: 'créditos',
+      key: 'creditosProveedores',
+      renderFnName: 'renderFinCreditosProveedoresTable',
+      step: 60
+    });
+
+    tbody.innerHTML = visibleCredits.map(cp => {
       const pendingVal = Number(cp.pendingAmount) || 0;
       const totalOwedVal = Number(cp.totalOwed) || 0;
       const paidVal = Number(cp.paidAmount) || Math.max(0, totalOwedVal - pendingVal);
@@ -12231,7 +12340,7 @@ class NexusApp {
           </td>
         </tr>
       `;
-    }).join('');
+    }).join('') + loadMoreHtml;
   }
 
   viewSupplierCreditPurchases(cpId) {
@@ -12986,6 +13095,52 @@ class NexusApp {
   loadAllInventory(totalCount) {
     this.inventoryRenderLimit = Math.max(totalCount || 0, (this.data.products || []).length);
     this.renderInventoryTable();
+  }
+
+  getTableRenderLimit(key, defaultLimit = 60) {
+    if (!this.tableRenderLimits) this.tableRenderLimits = {};
+    const val = Number(this.tableRenderLimits[key]);
+    return Number.isFinite(val) && val > 0 ? val : defaultLimit;
+  }
+
+  resetTableRenderLimit(key, defaultLimit = 60) {
+    if (!this.tableRenderLimits) this.tableRenderLimits = {};
+    this.tableRenderLimits[key] = defaultLimit;
+  }
+
+  loadMoreTableRows(key, renderFnName, step = 60) {
+    const current = this.getTableRenderLimit(key, step);
+    this.tableRenderLimits[key] = current + step;
+    if (typeof this[renderFnName] === 'function') this[renderFnName]();
+  }
+
+  loadAllTableRows(key, totalCount, renderFnName) {
+    if (!this.tableRenderLimits) this.tableRenderLimits = {};
+    this.tableRenderLimits[key] = Math.max(Number(totalCount) || 0, 60);
+    if (typeof this[renderFnName] === 'function') this[renderFnName]();
+  }
+
+  buildLoadMoreRowHtml({ rowId, colspan, visibleCount, totalCount, itemLabel, key, renderFnName, step = 60 }) {
+    const remaining = totalCount - visibleCount;
+    if (remaining <= 0) return '';
+    const safeKey = this.escapeJsAttr(key);
+    const safeFn = this.escapeJsAttr(renderFnName);
+    const nextBatch = Math.min(step, remaining);
+    return `
+      <tr id="${this.escapeHtml(rowId)}">
+        <td colspan="${colspan}" style="text-align:center; padding:1rem; background:var(--canvas-bg);">
+          <span style="font-size:0.82rem; color:var(--text-muted); margin-right:0.75rem;">
+            Mostrando ${visibleCount} de ${totalCount} ${this.escapeHtml(itemLabel)}
+          </span>
+          <button type="button" class="btn btn-secondary" onclick="app.loadMoreTableRows('${safeKey}', '${safeFn}', ${step})">
+            Mostrar ${nextBatch} más
+          </button>
+          <button type="button" class="btn btn-secondary" style="margin-left:0.5rem;" onclick="app.loadAllTableRows('${safeKey}', ${totalCount}, '${safeFn}')">
+            Ver todos (${totalCount})
+          </button>
+        </td>
+      </tr>
+    `;
   }
 
   exportInventoryCSV() {
@@ -17247,7 +17402,18 @@ class NexusApp {
       tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding:2.5rem 1rem; color:var(--text-muted);"><div style="font-size:1.6rem; margin-bottom:0.5rem;">🧾</div><div style="font-weight:700; color:var(--text-main);">No hay abonos a ventas registrados</div><div style="font-size:0.85rem; margin-top:0.25rem;">Los cobros registrados desde Créditos de Clientes o Plan Separe aparecerán aquí.</div></td></tr>`;
       return;
     }
-    tbody.innerHTML = list.map(ab => `
+    const visibleList = list.slice(0, this.getTableRenderLimit('abonosVentas', 60));
+    const loadMoreHtml = this.buildLoadMoreRowHtml({
+      rowId: 'abonos-ventas-load-more-row',
+      colspan: 7,
+      visibleCount: visibleList.length,
+      totalCount: list.length,
+      itemLabel: 'abonos',
+      key: 'abonosVentas',
+      renderFnName: 'renderAbonosVentasTable',
+      step: 60
+    });
+    tbody.innerHTML = visibleList.map(ab => `
       <tr>
         <td><b>${this.escapeHtml(ab.id)}</b></td>
         <td>${this.escapeHtml(ab.date)}</td>
@@ -17257,7 +17423,7 @@ class NexusApp {
         <td>${this.escapeHtml(ab.method)}</td>
         <td>${this.escapeHtml(ab.cashier || 'Cajero')}</td>
       </tr>
-    `).join('');
+    `).join('') + loadMoreHtml;
   }
 
   renderAbonosComprasTable() {
@@ -17269,7 +17435,18 @@ class NexusApp {
       return;
     }
     const canDelete = this.isAdminUser();
-    tbody.innerHTML = list.map(ab => `
+    const visibleList = list.slice(0, this.getTableRenderLimit('abonosCompras', 60));
+    const loadMoreHtml = this.buildLoadMoreRowHtml({
+      rowId: 'abonos-compras-load-more-row',
+      colspan: 8,
+      visibleCount: visibleList.length,
+      totalCount: list.length,
+      itemLabel: 'abonos',
+      key: 'abonosCompras',
+      renderFnName: 'renderAbonosComprasTable',
+      step: 60
+    });
+    tbody.innerHTML = visibleList.map(ab => `
       <tr>
         <td><b>${this.escapeHtml(ab.id)}</b></td>
         <td>${this.escapeHtml(ab.date)}</td>
@@ -17282,7 +17459,7 @@ class NexusApp {
           ${canDelete ? `<button class="btn-action-delete" onclick="app.deleteAbonoCompra('${this.escapeHtml(ab.id)}')" title="Anular abono y devolver a caja" style="padding:2px 8px; font-size:0.75rem;">Anular</button>` : '<span style="color:var(--text-muted); font-size:0.75rem;">—</span>'}
         </td>
       </tr>
-    `).join('');
+    `).join('') + loadMoreHtml;
   }
 
   /* --------------------------------------------------------------------------
