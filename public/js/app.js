@@ -6615,6 +6615,82 @@ class NexusApp {
     }).join('') + loadMoreHtml;
   }
 
+  formatMovementItemWeight(item, productsList = null) {
+    if (!item) return '';
+    const products = Array.isArray(productsList) ? productsList : (Array.isArray(this.data?.products) ? this.data.products : []);
+    const matchedProd = products.find(p => p && ((item.id && p.id === item.id) || (item.sku && p.sku === item.sku))) || null;
+    const round3 = v => Math.round((Number(v) || 0) * 1000) / 1000;
+    const qty = Number(item.qty ?? item.quantity ?? 0);
+    const isExtra = Boolean(item.isExtra ?? matchedProd?.isExtra);
+    const rawUnit = String(item.unit || '').trim();
+    const rawUnitLower = rawUnit.toLowerCase();
+    const pWeight = parseFloat(String(item.pieceWeight ?? matchedProd?.pieceWeight ?? matchedProd?.weight ?? 0).replace(',', '.')) || 0;
+    const measureType = item.measureType || matchedProd?.measureType || '';
+    const chainTag = Number(item.unitCount) > 0 ? ` (${Number(item.unitCount)} pzas)` : '';
+
+    if (isExtra) {
+      return qty > 0 ? `${round3(qty)} u.` : '';
+    }
+    if (rawUnitLower === 'g' || rawUnitLower === 'gr' || rawUnitLower === 'gramo' || rawUnitLower === 'gramos') {
+      return qty > 0 ? `${round3(qty)} g${chainTag}` : '';
+    }
+    if (rawUnitLower === 'kg' || rawUnitLower === 'mg' || rawUnitLower === 'oz') {
+      return qty > 0 ? `${round3(qty)} ${rawUnit}${chainTag}` : '';
+    }
+    if (measureType === 'Pesaje' || (!rawUnit && qty > 0 && qty % 1 !== 0)) {
+      const wUnit = matchedProd?.weightUnit || 'g';
+      return qty > 0 ? `${round3(qty)} ${wUnit}${chainTag}` : '';
+    }
+    if (measureType === 'Unidades') {
+      if (pWeight > 0) {
+        const units = qty > 0 ? qty : 1;
+        const totalGrams = round3(units * pWeight);
+        return units !== 1 ? `${round3(units)} u. (${totalGrams} g)` : `${totalGrams} g`;
+      }
+      return qty > 0 ? `${round3(qty)} u.` : '';
+    }
+    if (pWeight > 0) {
+      const units = qty > 0 ? qty : 1;
+      return `${round3(units * pWeight)} g`;
+    }
+    if (rawUnit) {
+      return qty > 0 ? `${round3(qty)} ${rawUnit}` : '';
+    }
+    return qty > 0 ? `${round3(qty)} u.` : '';
+  }
+
+  formatCustomerMovementDetailHtml(movement, { isPdf = false } = {}) {
+    if (!movement) return '';
+    const itemLines = Array.isArray(movement.itemLines) ? movement.itemLines : [];
+    if (itemLines.length === 0) {
+      return isPdf
+        ? `<div class="cj-detail">${this.escapeHtml(movement.detail)}</div>`
+        : this.escapeHtml(movement.detail);
+    }
+
+    const linesHtml = itemLines.map(item => {
+      const skuHtml = item.sku
+        ? (isPdf
+          ? `<span class="cj-mono">[${this.escapeHtml(item.sku)}]</span> `
+          : `<span style="font-family:monospace; font-weight:700; color:var(--primary-indigo);">[${this.escapeHtml(item.sku)}]</span> `)
+        : '';
+      const weightHtml = item.weightText
+        ? (isPdf
+          ? ` <span style="display:inline-block; background:#fef3c7; color:#92400e; border:1px solid #fde68a; border-radius:4px; padding:0 4px; font-size:8.5px; font-weight:800; white-space:nowrap;">${this.escapeHtml(item.weightText)}</span>`
+          : ` <span class="badge" style="background:rgba(245,158,11,0.16); color:#B45309; font-weight:800; font-size:0.72rem; padding:1px 6px; border-radius:6px; white-space:nowrap;">⚖️ ${this.escapeHtml(item.weightText)}</span>`)
+        : '';
+      return `<div style="line-height:1.35; margin-bottom:2px;">${skuHtml}<span>${this.escapeHtml(item.name || 'Artículo')}</span>${weightHtml}</div>`;
+    }).join('');
+
+    const voidBanner = movement.voided
+      ? `<div style="font-size:${isPdf ? '8.5px' : '0.73rem'}; color:#DC2626; font-weight:700; margin-top:2px;">Anulada/Reversada (${this.formatCurrency(movement.rawTotal || 0)})</div>`
+      : '';
+
+    return isPdf
+      ? `<div class="cj-detail">${linesHtml}${voidBanner}</div>`
+      : `${linesHtml}${voidBanner}`;
+  }
+
   getCustomerMovementsReport(customerIdentifier) {
     const customers = this.data.customers || [];
     const targetRaw = String(customerIdentifier || '').trim();
@@ -6724,9 +6800,22 @@ class NexusApp {
         badgeTone = 'amber';
       }
 
+      const products = Array.isArray(this.data.products) ? this.data.products : [];
       const items = Array.isArray(tx.items) ? tx.items : [];
-      const itemsText = items.length > 0
-        ? items.slice(0, 2).map(i => `${i.name || i.sku || 'Artículo'}`).join(', ') + (items.length > 2 ? ` (+${items.length - 2})` : '')
+      const itemLines = items.map(i => {
+        const name = i.name || i.sku || 'Artículo';
+        const sku = i.sku ? String(i.sku).trim() : '';
+        const weightText = this.formatMovementItemWeight(i, products);
+        const label = `${sku ? `[${sku}] ` : ''}${name}`;
+        return {
+          sku,
+          name,
+          weightText,
+          text: weightText ? `${label} (${weightText})` : label
+        };
+      });
+      const itemsText = itemLines.length > 0
+        ? itemLines.map(l => l.text).join(' · ')
         : (tx.type || 'Venta POS');
 
       let methodText = tx.paymentMethod || 'Efectivo';
@@ -6750,6 +6839,8 @@ class NexusApp {
         badgeTone,
         reference: tx.id || '---',
         detail: voided ? `${itemsText} · Anulada/Reversada (${this.formatCurrency(rawTotal)})` : itemsText,
+        itemLines,
+        rawTotal,
         method: methodText,
         billedAmount,
         paidAmount: paidAtSale,
@@ -6897,7 +6988,7 @@ class NexusApp {
               <td><span class="cj-badge cj-badge-${this.escapeHtml(m.badgeTone || 'indigo')}">${this.escapeHtml(m.typeLabel)}</span></td>
               <td class="cj-mono">${this.escapeHtml(m.reference)}</td>
               <td><span class="cj-method-pill">${this.escapeHtml(m.method)}</span></td>
-              <td><div class="cj-detail">${this.escapeHtml(m.detail)}</div></td>
+              <td>${this.formatCustomerMovementDetailHtml(m, { isPdf: true })}</td>
               <td class="cj-right cj-nowrap cj-billed">${billedCell}</td>
               <td class="${paidClass}">${paidCell}</td>
             </tr>
@@ -7291,7 +7382,7 @@ class NexusApp {
                 <span class="badge" style="${style} font-weight:700; font-size:0.7rem;">${this.escapeHtml(m.typeLabel)}</span>
               </td>
               <td style="padding:8px 10px; font-family:monospace; font-weight:700; color:var(--primary-indigo); white-space:nowrap;">${this.escapeHtml(m.reference)}</td>
-              <td style="padding:8px 10px; min-width:180px;">${this.escapeHtml(m.detail)}</td>
+              <td style="padding:8px 10px; min-width:210px;">${this.formatCustomerMovementDetailHtml(m)}</td>
               <td style="padding:8px 10px; font-size:0.78rem; color:var(--text-muted);">${this.escapeHtml(m.method)}</td>
               <td style="padding:8px 10px; text-align:right; white-space:nowrap;">${billedCell}</td>
               <td style="padding:8px 10px; text-align:right; white-space:nowrap;">${paidCell}</td>

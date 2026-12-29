@@ -354,3 +354,76 @@ test('getCustomerCreditDetailReport and viewCustomerCreditDetail show products p
   assert.match(els['cust-cred-detail-abonos-tbody'].innerHTML, /AB-V-1/);
   assert.equal(els['cust-cred-detail-abono-btn'].style.display, 'inline-flex');
 });
+
+test('customer movements modal and PDF display grams for every product without truncating multi-item invoices', () => {
+  const { app, App, inputs } = browserHarness();
+  const els = inputs({
+    'cust-mov-modal-title': '',
+    'cust-mov-modal-subtitle': '',
+    'cust-mov-total-billed': '',
+    'cust-mov-total-paid': '',
+    'cust-mov-pending-balance': '',
+    'cust-mov-available-credit': '',
+    'cust-mov-count-all': '',
+    'cust-mov-count-payments': '',
+    'cust-mov-count-sales': '',
+    'cust-mov-tab-all': '',
+    'cust-mov-tab-payments': '',
+    'cust-mov-tab-sales': '',
+    'cust-mov-tbody': '',
+    'cust-mov-abono-btn': ''
+  });
+  app.data.customers = [
+    { id: 'CLI-010', name: 'Juan Castaño', docType: 'CC', document: '10102020', creditLimit: 5000000, creditBalance: 0, status: 'Active' }
+  ];
+  app.data.products = [
+    { id: 'P-835', sku: '835', name: 'TOPOS VAN CLIF', measureType: 'Pesaje', weightUnit: 'g' },
+    { id: 'P-904', sku: '904', name: 'DIJE VIRGEN GUADALUPE', measureType: 'Pesaje', weightUnit: 'g' },
+    { id: 'P-1216', sku: '1216', name: 'ANILLO GUCCI', measureType: 'Unidades', pieceWeight: 0.49 },
+    { id: 'P-MAN', sku: 'M01', name: 'MANILLA TEJIDA', measureType: 'Unidades', isExtra: true }
+  ];
+  app.data.recentTransactions = [
+    {
+      id: 'TX-500',
+      timestamp: 1000,
+      date: '28/12/2026',
+      time: '03:15 p. m.',
+      customer: 'Juan Castaño',
+      customerId: 'CLI-010',
+      paymentMethod: 'Efectivo',
+      total: 1200000,
+      status: 'completed',
+      items: [
+        { id: 'P-835', sku: '835', name: 'TOPOS VAN CLIF', qty: 0.63, unit: 'g', measureType: 'Pesaje' },
+        { id: 'P-904', sku: '904', name: 'DIJE VIRGEN GUADALUPE', qty: 1.33, measureType: 'Pesaje' },
+        { id: 'P-1216', sku: '1216', name: 'ANILLO GUCCI', qty: 0.98, unit: 'g', measureType: 'Unidades', pieceWeight: 0.49 },
+        { id: 'P-MAN', sku: 'M01', name: 'MANILLA TEJIDA', qty: 2, unit: 'u.', isExtra: true }
+      ]
+    }
+  ];
+
+  const report = app.getCustomerMovementsReport('CLI-010');
+  assert.equal(report.movements.length, 1);
+  assert.equal(report.movements[0].itemLines.length, 4);
+  assert.match(report.movements[0].detail, /0\.63 g/);
+  assert.match(report.movements[0].detail, /1\.33 g/);
+  assert.match(report.movements[0].detail, /0\.98 g/);
+  assert.match(report.movements[0].detail, /MANILLA TEJIDA.*2 u\./);
+
+  app._currentCustomerMovementsId = 'CLI-010';
+  app._currentCustomerMovementsFilter = 'all';
+  App.prototype.renderCustomerMovementsModal.call(app);
+  const modalHtml = els['cust-mov-tbody'].innerHTML;
+  assert.match(modalHtml, /\[835\].*TOPOS VAN CLIF.*0\.63 g/);
+  assert.match(modalHtml, /\[904\].*DIJE VIRGEN GUADALUPE.*1\.33 g/);
+  assert.match(modalHtml, /\[1216\].*ANILLO GUCCI.*0\.98 g/);
+  assert.match(modalHtml, /\[M01\].*MANILLA TEJIDA.*2 u\./);
+
+  const builtPdf = app.buildCustomerPaymentsPdfHtml('CLI-010');
+  assert.ok(builtPdf);
+  assert.match(builtPdf.html, /TOPOS VAN CLIF/);
+  assert.match(builtPdf.html, /0\.63 g/);
+  assert.match(builtPdf.html, /1\.33 g/);
+  assert.match(builtPdf.html, /0\.98 g/);
+  assert.match(builtPdf.html, /MANILLA TEJIDA/);
+});
