@@ -10950,16 +10950,20 @@ class NexusApp {
   }
 
   formatTransactionQty(tx) {
-    if (!tx) return { main: '0 art.', sub: '' };
+    if (!tx) return { main: '0 art.', sub: '', grams: 0, itemLines: [] };
     const items = tx.items || [];
     const products = (this.data && this.data.products) || [];
+    const round3 = v => Math.round((Number(v) || 0) * 1000) / 1000;
 
     if (items.length === 0) {
       const raw = Number(tx.itemsCount) || 1;
-      const rounded = Math.round(raw * 100) / 100;
+      const rounded = round3(raw);
+      const isGramsFallback = rounded % 1 !== 0;
       return {
-        main: rounded % 1 !== 0 ? `${rounded} g` : `${rounded} u.`,
-        sub: '1 artículo'
+        main: isGramsFallback ? `${rounded} g` : `${rounded} u.`,
+        sub: '1 artículo',
+        grams: isGramsFallback ? rounded : 0,
+        itemLines: []
       };
     }
 
@@ -10970,40 +10974,64 @@ class NexusApp {
     let unidadesItemCount = 0;
 
     items.forEach(it => {
-      const p = products.find(x => x.id === it.id || x.sku === it.sku);
-      const isPesaje = it.measureType 
-        ? (it.measureType === 'Pesaje') 
-        : (p ? (p.measureType || 'Pesaje') === 'Pesaje' : (Number(it.qty) % 1 !== 0));
-      const qty = Number(it.qty) || 0;
+      if (!it) return;
+      const p = products.find(x => x && ((it.id && x.id === it.id) || (it.sku && x.sku === it.sku)));
+      const isExtra = Boolean(it.isExtra ?? p?.isExtra);
+      const isPesaje = !isExtra && (it.measureType
+        ? (it.measureType === 'Pesaje')
+        : (p ? (p.measureType || 'Pesaje') === 'Pesaje' : (Number(it.qty ?? it.quantity) % 1 !== 0)));
+      const qty = Number(it.qty ?? it.quantity) || 0;
 
-      if (isPesaje) {
+      if (isExtra) {
+        unidadesItemCount++;
+        unidadesCount += (qty || 1);
+      } else if (isPesaje) {
         pesajeItemCount++;
-        pesajeGrams += qty;
+        const weightFactor = (typeof NexusSafety !== 'undefined' && typeof NexusSafety.factor === 'function')
+          ? NexusSafety.factor(it.unit || p?.weightUnit || 'g')
+          : 1;
+        pesajeGrams += qty * weightFactor;
       } else {
         unidadesItemCount++;
-        const pWeight = Number(it.pieceWeight || p?.pieceWeight || p?.weight) || 0;
-        const u = (pWeight > 0 && qty >= pWeight) 
-          ? Math.round((qty / pWeight) * 100) / 100 
-          : (qty || 1);
-        unidadesCount += u;
-        if (pWeight > 0) {
-          unidadesGrams += (u * pWeight);
-        } else if (qty > 0 && qty !== u) {
+        const pWeight = parseFloat(String(it.pieceWeight ?? p?.pieceWeight ?? p?.weight ?? 0).replace(',', '.')) || 0;
+        const unitLower = String(it.unit || '').trim().toLowerCase();
+        if (unitLower === 'g' || unitLower === 'gr' || unitLower === 'gramo' || unitLower === 'gramos') {
+          unidadesCount += pWeight > 0 ? round3(qty / pWeight) : 1;
           unidadesGrams += qty;
+        } else {
+          const u = (pWeight > 0 && qty >= pWeight && !unitLower)
+            ? round3(qty / pWeight)
+            : (qty || 1);
+          unidadesCount += u;
+          if (pWeight > 0) {
+            unidadesGrams += (u * pWeight);
+          } else if (qty > 0 && qty !== u) {
+            unidadesGrams += qty;
+          }
         }
       }
     });
 
-    pesajeGrams = Math.round(pesajeGrams * 100) / 100;
-    unidadesCount = Math.round(unidadesCount * 100) / 100;
-    unidadesGrams = Math.round(unidadesGrams * 100) / 100;
+    pesajeGrams = round3(pesajeGrams);
+    unidadesCount = round3(unidadesCount);
+    unidadesGrams = round3(unidadesGrams);
+    const totalGrams = round3(pesajeGrams + unidadesGrams);
     const totalArticulos = items.length;
     const subText = totalArticulos === 1 ? '1 artículo' : `${totalArticulos} artículos`;
+    const itemLines = items.map(it => ({
+      sku: it?.sku ? String(it.sku).trim() : '',
+      name: it?.name || it?.sku || 'Artículo',
+      weightText: typeof this.formatMovementItemWeight === 'function'
+        ? this.formatMovementItemWeight(it, products)
+        : ''
+    }));
 
     if (pesajeItemCount > 0 && unidadesItemCount === 0) {
       return {
         main: `${pesajeGrams} g`,
-        sub: subText
+        sub: subText,
+        grams: totalGrams,
+        itemLines
       };
     }
 
@@ -11011,14 +11039,18 @@ class NexusApp {
       const gramsStr = unidadesGrams > 0 ? ` (${unidadesGrams} g)` : '';
       return {
         main: `${unidadesCount} u.${gramsStr}`,
-        sub: subText
+        sub: subText,
+        grams: totalGrams,
+        itemLines
       };
     }
 
     const uGramsStr = unidadesGrams > 0 ? ` (${unidadesGrams} g)` : '';
     return {
       main: `${unidadesCount} u.${uGramsStr} · ${pesajeGrams} g`,
-      sub: subText
+      sub: subText,
+      grams: totalGrams,
+      itemLines
     };
   }
 
@@ -11297,14 +11329,25 @@ class NexusApp {
     const txs = this.getFilteredFinVentas();
 
     // Calcular métricas del período filtrado (excluyendo ventas reversadas)
-    const totalFacturado = txs
-      .filter(tx => tx.status !== 'Reversada' && tx.status !== 'Anulada')
-      .reduce((sum, tx) => sum + Math.abs(Number(tx.total) || 0), 0);
+    let totalFacturado = 0;
+    let totalGramaje = 0;
+    txs.forEach(tx => {
+      if (!tx || tx.status === 'Reversada' || tx.status === 'Anulada') return;
+      totalFacturado += Math.abs(Number(tx.total) || 0);
+      const qInfo = this.formatTransactionQty(tx);
+      totalGramaje += Number(qInfo?.grams) || 0;
+    });
+    totalGramaje = Math.round(totalGramaje * 1000) / 1000;
 
     // Actualizar badges en la interfaz
     const countBadge = document.getElementById('fin-ventas-count-badge');
     if (countBadge) {
       countBadge.textContent = `${txs.length} ${txs.length === 1 ? 'Venta encontrada' : 'Ventas encontradas'}`;
+    }
+
+    const gramsBadge = document.getElementById('fin-ventas-grams-badge');
+    if (gramsBadge) {
+      gramsBadge.textContent = `⚖️ Total Gramaje: ${totalGramaje} g`;
     }
 
     const totalBadge = document.getElementById('fin-ventas-total-badge');
@@ -11379,6 +11422,15 @@ class NexusApp {
       ` : `<span style="font-weight:600; color:var(--text-main);">${this.escapeHtml(tx.time || '—')}</span>`;
 
       const qtyInfo = this.formatTransactionQty(tx);
+      const itemsBreakdownHtml = Array.isArray(qtyInfo.itemLines) && qtyInfo.itemLines.length > 0
+        ? qtyInfo.itemLines.map(il => {
+            const skuTag = il.sku ? `<span style="font-family:monospace; font-weight:700; color:var(--primary-indigo);">[${this.escapeHtml(il.sku)}]</span> ` : '';
+            const wBadge = il.weightText
+              ? ` <span style="display:inline-block; background:rgba(245,158,11,0.16); color:#B45309; font-weight:800; font-size:0.7rem; padding:0 5px; border-radius:4px; white-space:nowrap;">${this.escapeHtml(il.weightText)}</span>`
+              : '';
+            return `<div class="text-xs" style="color:var(--text-main); margin-top:2px; line-height:1.3;">${skuTag}${this.escapeHtml(il.name)}${wBadge}</div>`;
+          }).join('')
+        : '';
 
       return `
       <tr>
@@ -11392,9 +11444,12 @@ class NexusApp {
         </td>
         <td>${this.escapeHtml(tx.customer || 'Cliente Mostrador')}</td>
         <td><span class="badge badge-active">${this.escapeHtml(tx.type || 'Venta POS')}</span></td>
-        <td>
-          <div style="font-weight:700; color:var(--text-main); font-size:0.9rem;">${qtyInfo.main}</div>
-          <div class="text-xs" style="color:var(--text-muted); margin-top:2px;">${qtyInfo.sub}</div>
+        <td style="min-width:190px;">
+          <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
+            <span style="font-weight:800; color:${qtyInfo.grams > 0 ? '#B45309' : 'var(--text-main)'}; font-size:0.88rem;">${qtyInfo.grams > 0 ? `⚖️ ${this.escapeHtml(qtyInfo.main)}` : this.escapeHtml(qtyInfo.main)}</span>
+            <span class="text-xs" style="color:var(--text-muted);">(${this.escapeHtml(qtyInfo.sub)})</span>
+          </div>
+          ${itemsBreakdownHtml}
         </td>
         <td>
           <span class="badge" style="background:${(tx.paymentMethod || '').toLowerCase().includes('tarjeta') ? 'rgba(168, 85, 247, 0.14)' : ((tx.paymentMethod || '').toLowerCase().includes('transfer') ? 'rgba(59, 130, 246, 0.14)' : 'rgba(100, 116, 139, 0.08)')}; color:${(tx.paymentMethod || '').toLowerCase().includes('tarjeta') ? '#7E22CE' : ((tx.paymentMethod || '').toLowerCase().includes('transfer') ? '#1D4ED8' : 'var(--text-main)')}; font-weight:700; padding:2px 8px; border-radius:12px;">

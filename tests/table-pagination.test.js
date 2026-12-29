@@ -191,3 +191,62 @@ test('other large module tables paginate by 60 rows while preserving full KPIs a
   assert.doesNotMatch(dashHtml, /TX-D7/);
   assert.doesNotMatch(dashHtml, /load-more-row/);
 });
+
+test('renderFinVentasTable shows per-product grams in rows and total sold grams across filtered period excluding reversed sales', () => {
+  const { app, App, inputs } = browserHarness();
+  unstubRenderers(app, App, ['renderFinVentasTable']);
+  app.finVentasPeriod = 'all';
+  app.finVentasDateFrom = '';
+  app.finVentasDateTo = '';
+  app.finVentasSearch = '';
+
+  const els = inputs({
+    'fin-ventas-tbody': '',
+    'fin-ventas-count-badge': '',
+    'fin-ventas-grams-badge': '',
+    'fin-ventas-total-badge': '',
+    'fin-ventas-period-badge': ''
+  });
+
+  app.data.products = [
+    { id: 'P-1', sku: '835', name: 'TOPOS VAN CLIF', measureType: 'Pesaje', weightUnit: 'g' },
+    { id: 'P-2', sku: '1216', name: 'ANILLO GUCCI', measureType: 'Unidades', pieceWeight: 0.49 },
+    { id: 'P-3', sku: 'M01', name: 'MANILLA TEJIDA', measureType: 'Unidades', isExtra: true }
+  ];
+
+  app.data.recentTransactions = [
+    {
+      id: 'TX-V1',
+      date: '2026-12-29',
+      time: '10:00:00',
+      customer: 'Cliente 1',
+      paymentMethod: 'Efectivo',
+      total: 500000,
+      status: 'Completado',
+      items: [
+        { id: 'P-1', sku: '835', name: 'TOPOS VAN CLIF', qty: 0.635, unit: 'g', measureType: 'Pesaje' },
+        { id: 'P-2', sku: '1216', name: 'ANILLO GUCCI', qty: 0.98, unit: 'g', measureType: 'Unidades', pieceWeight: 0.49 },
+        { id: 'P-3', sku: 'M01', name: 'MANILLA TEJIDA', qty: 2, unit: 'u.', isExtra: true }
+      ]
+    },
+    {
+      id: 'TX-V2',
+      date: '2026-12-29',
+      time: '11:00:00',
+      customer: 'Cliente 2',
+      paymentMethod: 'Efectivo',
+      total: 900000,
+      status: 'Reversada',
+      items: [
+        { id: 'P-1', sku: '835', name: 'TOPOS VAN CLIF', qty: 5, unit: 'g', measureType: 'Pesaje' }
+      ]
+    }
+  ];
+
+  app.renderFinVentasTable();
+  assert.equal(els['fin-ventas-grams-badge'].textContent, '⚖️ Total Gramaje: 1.615 g');
+  const html = els['fin-ventas-tbody'].innerHTML;
+  assert.match(html, /\[835\].*TOPOS VAN CLIF.*0\.635 g/);
+  assert.match(html, /\[1216\].*ANILLO GUCCI.*0\.98 g/);
+  assert.match(html, /\[M01\].*MANILLA TEJIDA.*2 u\./);
+});
