@@ -11544,15 +11544,352 @@ class NexusApp {
     const field=document.getElementById('abono-amount-input');if(field)field.value=this.formatNumberWithCommas(Math.max(0,Number(po.total)-Number(po.paidAmount||0)-Number(po.creditAdjustment||0)));
   }
 
+  setCustomerCreditFilter(filter, btnEl) {
+    this.currentCustomerCreditFilter = filter || 'all';
+    const btnAll = document.getElementById('cust-cred-tab-all');
+    const btnPending = document.getElementById('cust-cred-tab-pending');
+    const btnPaid = document.getElementById('cust-cred-tab-paid');
+
+    [btnAll, btnPending, btnPaid].forEach(b => {
+      if (!b) return;
+      b.classList.remove('btn-primary');
+      b.classList.add('btn-secondary');
+    });
+
+    const targetBtn = btnEl || (filter === 'pending' ? btnPending : (filter === 'paid' ? btnPaid : btnAll));
+    if (targetBtn) {
+      targetBtn.classList.remove('btn-secondary');
+      targetBtn.classList.add('btn-primary');
+    }
+
+    this.renderFinCreditosClientesTable();
+  }
+
+  filterCustomerCreditsTable() {
+    this.renderFinCreditosClientesTable();
+  }
+
+  resetCustomerCreditsFilter() {
+    const input = document.getElementById('cust-cred-search-input');
+    if (input) input.value = '';
+    this.setCustomerCreditFilter('all');
+  }
+
+  getCustomerCreditDetailReport(ccId) {
+    const cc = (this.data.customerCredits || []).find(c => c && c.id === ccId);
+    if (!cc) return null;
+
+    const custNorm = String(cc.customer || '').trim().toLowerCase();
+    const cust = (this.data.customers || []).find(c =>
+      c && ((cc.customerId && c.id === cc.customerId) || (c.name && String(c.name).trim().toLowerCase() === custNorm))
+    ) || null;
+
+    const txs = Array.isArray(this.data.recentTransactions) ? this.data.recentTransactions : [];
+    const abonos = Array.isArray(this.data.abonosVentas) ? this.data.abonosVentas : [];
+
+    const isInactiveStatus = status => (
+      typeof NexusLedger !== 'undefined'
+        ? NexusLedger.inactive(status)
+        : /^(reversad[ao]|anulad[ao]|cancelled|cancelado)$/i.test(status || '')
+    );
+    const isDebtMethod = method => (
+      typeof NexusLedger !== 'undefined'
+        ? NexusLedger.debt(method)
+        : (/separe/i.test(method || '') || (/cr[eé]dito/i.test(method || '') && !/tarjeta|d[eé]bito|card/i.test(method || '')))
+    );
+
+    const linkedIds = new Set([cc.txId, ...(Array.isArray(cc.mergedTxIds) ? cc.mergedTxIds : [])].filter(Boolean));
+    const linkedTxs = txs
+      .filter(tx => tx && tx.id && linkedIds.has(tx.id))
+      .sort((a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0) || String(b.date || '').localeCompare(String(a.date || '')));
+
+    const matchingAbonos = abonos
+      .filter(ab => {
+        if (!ab) return false;
+        if (ab.creditId && ab.creditId === cc.id) return true;
+        if (ab.invoiceId && linkedIds.has(ab.invoiceId)) return true;
+        if (Array.isArray(ab.allocations) && ab.allocations.some(al => al && (al.creditId === cc.id || (al.invoiceId && linkedIds.has(al.invoiceId))))) return true;
+        return false;
+      })
+      .sort((a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0) || String(b.date || '').localeCompare(String(a.date || '')));
+
+    // Compute paid amount allocated per invoice from abonosVentas
+    const paidByInvoiceId = new Map();
+    matchingAbonos.forEach(ab => {
+      if (isInactiveStatus(ab.status) || Number(ab.amount) <= 0) return;
+      if (Array.isArray(ab.allocations) && ab.allocations.length > 0) {
+        ab.allocations.forEach(al => {
+          if (!al || !al.invoiceId) return;
+          const net = Math.max(0, (Number(al.amount) || 0) - (Number(al.reversedAmount) || 0));
+          if (net > 0) paidByInvoiceId.set(al.invoiceId, (paidByInvoiceId.get(al.invoiceId) || 0) + net);
+        });
+      } else if (ab.invoiceId && linkedIds.has(ab.invoiceId)) {
+        paidByInvoiceId.set(ab.invoiceId, (paidByInvoiceId.get(ab.invoiceId) || 0) + (Number(ab.amount) || 0));
+      }
+    });
+
+    const isCreditSettled = Math.max(0, Number(cc.currentBalance) || 0) <= 0.01 || cc.status === 'Saldado';
+    let itemsCount = 0;
+
+    const invoices = linkedTxs.map(tx => {
+      const voided = isInactiveStatus(tx.status);
+      const rawTotal = Number(tx.total) || 0;
+      let creditPrincipal = rawTotal;
+      if (/separe/i.test(tx.paymentMethod || '')) {
+        creditPrincipal = Number(tx.separePending ?? Math.max(0, rawTotal - (Number(tx.separeAbono) || 0))) || 0;
+      } else if (Array.isArray(tx.mixedPayments) && tx.mixedPayments.length > 0) {
+        const debtPart = tx.mixedPayments.filter(mp => isDebtMethod(mp.method)).reduce((s, mp) => s + (Number(mp.amount) || 0), 0);
+        if (debtPart > 0) creditPrincipal = debtPart;
+      }
+
+      const items = Array.isArray(tx.items) ? tx.items : [];
+      if (!voided) itemsCount += items.length;
+
+      let paidForTx = 0;
+      let pendingForTx = 0;
+      if (!voided) {
+        if (isCreditSettled) {
+          paidForTx = creditPrincipal;
+          pendingForTx = 0;
+        } else {
+          paidForTx = Math.min(creditPrincipal, Math.round((paidByInvoiceId.get(tx.id) || 0) * 100) / 100);
+          pendingForTx = Math.max(0, Math.round((creditPrincipal - paidForTx) * 100) / 100);
+        }
+      }
+
+      let invoiceStatus = 'Pendiente';
+      if (voided) invoiceStatus = 'Reversada';
+      else if (pendingForTx <= 0.01) invoiceStatus = 'Saldada';
+      else if (paidForTx > 0.01) invoiceStatus = 'Abono parcial';
+
+      return {
+        tx,
+        voided,
+        items,
+        creditPrincipal,
+        paidForTx,
+        pendingForTx,
+        invoiceStatus
+      };
+    });
+
+    const totalAbonado = matchingAbonos
+      .filter(ab => !isInactiveStatus(ab.status) && Number(ab.amount) > 0)
+      .reduce((s, ab) => s + (Number(ab.amount) || 0), 0);
+
+    return {
+      credit: cc,
+      customer: cust,
+      invoices,
+      activeInvoicesCount: invoices.filter(i => !i.voided).length,
+      itemsCount,
+      abonos: matchingAbonos,
+      totalGranted: Number(cc.totalGranted) || 0,
+      totalAbonado: Math.round(totalAbonado * 100) / 100,
+      currentBalance: Math.max(0, Number(cc.currentBalance) || 0)
+    };
+  }
+
+  viewCustomerCreditDetail(ccId) {
+    const report = this.getCustomerCreditDetailReport(ccId);
+    if (!report) {
+      this.showToast('No se encontró el crédito seleccionado.', 'warning');
+      return;
+    }
+
+    const { credit: cc, customer: cust, invoices, activeInvoicesCount, itemsCount, abonos, totalGranted, totalAbonado, currentBalance } = report;
+
+    const titleEl = document.getElementById('cust-cred-detail-title');
+    if (titleEl) titleEl.textContent = `Productos & Facturas: ${cc.customer} (${cc.id})`;
+
+    const subEl = document.getElementById('cust-cred-detail-subtitle');
+    if (subEl) {
+      const docPart = cust?.document ? `${cust.docType || 'CC'} ${cust.document}` : 'Sin documento';
+      const phonePart = cust?.phone ? `Tel: ${cust.phone}` : 'Sin teléfono';
+      const duePart = cc.dueDate ? `Vence: ${cc.dueDate}` : 'Sin vencimiento';
+      subEl.textContent = `${docPart} · ${phonePart} · ${duePart} · Estado: ${cc.status || 'Al Día'}`;
+    }
+
+    const grantedEl = document.getElementById('cust-cred-detail-granted');
+    if (grantedEl) grantedEl.textContent = this.formatCurrency(totalGranted);
+
+    const paidEl = document.getElementById('cust-cred-detail-paid');
+    if (paidEl) paidEl.textContent = this.formatCurrency(totalAbonado);
+
+    const pendEl = document.getElementById('cust-cred-detail-pending');
+    if (pendEl) {
+      pendEl.textContent = this.formatCurrency(currentBalance);
+      pendEl.style.color = currentBalance > 0 ? 'var(--rose-text, #e11d48)' : 'var(--emerald-text, #10B981)';
+    }
+
+    const countsEl = document.getElementById('cust-cred-detail-counts');
+    if (countsEl) countsEl.textContent = `${activeInvoicesCount} factura(s) · ${itemsCount} producto(s)`;
+
+    const txTbody = document.getElementById('cust-cred-detail-tx-tbody');
+    if (txTbody) {
+      if (invoices.length === 0) {
+        txTbody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding:1.5rem; color:var(--text-muted);">No hay facturas vinculadas directamente a este crédito (saldo acumulado o inicial).</td></tr>`;
+      } else {
+        txTbody.innerHTML = invoices.map(row => {
+          const { tx, voided, items, creditPrincipal, paidForTx, pendingForTx, invoiceStatus } = row;
+          const itemsHtml = items.length === 0
+            ? `<span style="color:var(--text-muted); font-size:0.78rem;">${this.escapeHtml(tx.type || 'Venta a Crédito')}</span>`
+            : items.map(it => {
+                const skuTag = it.sku ? `<span style="font-family:monospace; font-weight:700; color:var(--primary-indigo);">[${this.escapeHtml(it.sku)}]</span> ` : '';
+                const unitLabel = it.unit || ((it.measureType || 'Pesaje') === 'Pesaje' ? 'g' : 'u.');
+                const qtyVal = Number(it.qty ?? it.quantity ?? 0);
+                const qtyTag = qtyVal > 0 ? ` · ${qtyVal} ${this.escapeHtml(unitLabel)}` : '';
+                const lineVal = Number(it.total) || Math.round((Number(it.price) || 0) * qtyVal);
+                return `<div style="margin-bottom:3px; line-height:1.3;">${skuTag}<b>${this.escapeHtml(it.name || 'Producto')}</b><span style="color:var(--text-muted); font-size:0.76rem;">${qtyTag} · ${this.formatCurrency(lineVal)}</span></div>`;
+              }).join('');
+
+          let stStyle = 'background:rgba(245,158,11,0.15); color:#D97706;';
+          if (voided) stStyle = 'background:rgba(239,68,68,0.15); color:#DC2626;';
+          else if (invoiceStatus === 'Saldada') stStyle = 'background:rgba(16,185,129,0.15); color:#059669;';
+          else if (invoiceStatus === 'Abono parcial') stStyle = 'background:rgba(99,102,241,0.15); color:#4F46E5;';
+
+          return `
+            <tr style="${voided ? 'opacity:0.6;' : ''}">
+              <td style="padding:8px 10px; white-space:nowrap;">
+                <div style="font-family:monospace; font-weight:700; color:var(--primary-indigo);">${this.escapeHtml(tx.id)}</div>
+                <div style="font-size:0.74rem; color:var(--text-muted);">${this.escapeHtml(tx.date || '---')}</div>
+                ${tx.cashier ? `<div style="font-size:0.7rem; color:var(--text-muted);">${this.escapeHtml(tx.cashier)}</div>` : ''}
+              </td>
+              <td style="padding:8px 10px; min-width:220px;">${itemsHtml}</td>
+              <td style="padding:8px 10px; text-align:right; font-weight:700; white-space:nowrap;">${voided ? '—' : this.formatCurrency(creditPrincipal)}</td>
+              <td style="padding:8px 10px; text-align:right; font-weight:700; color:var(--emerald-text, #10B981); white-space:nowrap;">${voided ? '—' : this.formatCurrency(paidForTx)}</td>
+              <td style="padding:8px 10px; text-align:right; font-weight:800; color:${pendingForTx > 0.01 ? 'var(--rose-text, #e11d48)' : 'var(--emerald-text, #10B981)'}; white-space:nowrap;">${voided ? '—' : this.formatCurrency(pendingForTx)}</td>
+              <td style="padding:8px 10px; white-space:nowrap;"><span class="badge" style="${stStyle} font-weight:700; font-size:0.7rem;">${this.escapeHtml(invoiceStatus)}</span></td>
+              <td style="padding:8px 10px; text-align:center; white-space:nowrap;">
+                <button type="button" class="btn-action-edit" style="padding:3px 8px; font-size:0.72rem;" onclick="app.showPastReceiptModal('${this.escapeJsAttr(tx.id)}')">🧾 Recibo</button>
+              </td>
+            </tr>
+          `;
+        }).join('');
+      }
+    }
+
+    const abTbody = document.getElementById('cust-cred-detail-abonos-tbody');
+    if (abTbody) {
+      if (abonos.length === 0) {
+        abTbody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding:1.25rem; color:var(--text-muted);">Aún no hay abonos registrados para este crédito.</td></tr>`;
+      } else {
+        abTbody.innerHTML = abonos.map(ab => {
+          const voided = /^(reversad[ao]|anulad[ao]|cancelled|cancelado)$/i.test(ab.status || '') || Number(ab.amount) <= 0;
+          const allocs = Array.isArray(ab.allocations) && ab.allocations.length > 0 ? ab.allocations : null;
+          const refText = allocs
+            ? allocs.map(al => al.invoiceId || (al.openingCreditId ? 'Saldo previo' : al.creditId)).filter(Boolean).filter((v, idx, arr) => arr.indexOf(v) === idx).join(', ')
+            : (ab.invoiceId || ab.creditId || '---');
+          const abMethod = ab.method || 'Efectivo';
+          const acctSuffix = ab.targetAccount && String(ab.targetAccount).trim().toLowerCase() !== String(abMethod).trim().toLowerCase()
+            ? ` · ${ab.targetAccount}` : '';
+          return `
+            <tr style="${voided ? 'opacity:0.6;' : ''}">
+              <td style="padding:7px 10px; white-space:nowrap;">
+                <div style="font-weight:600;">${this.escapeHtml(String(ab.date || '---').slice(0, 16))}</div>
+                ${ab.time ? `<div style="font-size:0.72rem; color:var(--text-muted); font-family:monospace;">${this.escapeHtml(ab.time)}</div>` : ''}
+              </td>
+              <td style="padding:7px 10px; font-family:monospace; font-weight:700; color:var(--primary-indigo);">${this.escapeHtml(ab.id || '---')}</td>
+              <td style="padding:7px 10px;">${this.escapeHtml(`${abMethod}${acctSuffix}`)}</td>
+              <td style="padding:7px 10px;">${this.escapeHtml(ab.cashier || '---')}</td>
+              <td style="padding:7px 10px; font-size:0.78rem; color:var(--text-muted);">${this.escapeHtml(refText)}</td>
+              <td style="padding:7px 10px; text-align:right; font-weight:800; color:var(--emerald-text, #10B981); white-space:nowrap;">${voided ? '$ 0 (Reversado)' : this.formatCurrency(ab.amount)}</td>
+            </tr>
+          `;
+        }).join('');
+      }
+    }
+
+    const custTarget = cust?.id || cc.customer;
+    const movBtn = document.getElementById('cust-cred-detail-mov-btn');
+    if (movBtn) {
+      movBtn.onclick = () => {
+        this.closeModal('customer-credit-detail-modal');
+        this.openCustomerMovementsModal(custTarget);
+      };
+    }
+    const pdfBtn = document.getElementById('cust-cred-detail-pdf-btn');
+    if (pdfBtn) {
+      pdfBtn.onclick = () => this.exportCustomerPaymentsPdf(custTarget);
+    }
+    const abonoBtn = document.getElementById('cust-cred-detail-abono-btn');
+    if (abonoBtn) {
+      if (currentBalance > 0) {
+        abonoBtn.style.display = 'inline-flex';
+        abonoBtn.onclick = () => {
+          this.closeModal('customer-credit-detail-modal');
+          this.payCustomerCredit(cc.id);
+        };
+      } else {
+        abonoBtn.style.display = 'none';
+      }
+    }
+
+    this.openModal('customer-credit-detail-modal');
+  }
+
   renderFinCreditosClientesTable() {
     const tbody = document.getElementById('fin-cred-cli-tbody');
     if (!tbody) return;
+    if (!this.currentCustomerCreditFilter) this.currentCustomerCreditFilter = 'all';
+
     const activeCredits = (this.data.customerCredits || []).filter(cc => cc && cc.status !== 'Anulado' && cc.status !== 'Anulada');
-    if (activeCredits.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding:2.5rem 1rem; color:var(--text-muted);"><div style="font-size:1.5rem; margin-bottom:0.5rem;">💳</div><div style="font-weight:600;">No hay créditos de clientes pendientes</div><div style="font-size:0.8rem; margin-top:0.25rem;">Las ventas a crédito o planes separe aparecerán aquí.</div></td></tr>`;
+    const customers = Array.isArray(this.data.customers) ? this.data.customers : [];
+    const txs = Array.isArray(this.data.recentTransactions) ? this.data.recentTransactions : [];
+    const txById = new Map(txs.filter(t => t && t.id).map(t => [t.id, t]));
+
+    const pendingCount = activeCredits.filter(cc => (Number(cc.currentBalance) || 0) > 0.01 && cc.status !== 'Saldado').length;
+    const paidCount = activeCredits.length - pendingCount;
+
+    const bAll = document.getElementById('badge-cust-cred-all');
+    const bPend = document.getElementById('badge-cust-cred-pending');
+    const bPaid = document.getElementById('badge-cust-cred-paid');
+    if (bAll) bAll.innerText = String(activeCredits.length);
+    if (bPend) bPend.innerText = String(pendingCount);
+    if (bPaid) bPaid.innerText = String(paidCount);
+
+    const searchInput = document.getElementById('cust-cred-search-input');
+    const searchNorm = this.normalizeSearchStr(searchInput ? searchInput.value : '');
+
+    let filtered = activeCredits.filter(cc => {
+      const isPending = (Number(cc.currentBalance) || 0) > 0.01 && cc.status !== 'Saldado';
+      if (this.currentCustomerCreditFilter === 'pending' && !isPending) return false;
+      if (this.currentCustomerCreditFilter === 'paid' && isPending) return false;
+      return true;
+    });
+
+    if (searchNorm) {
+      filtered = filtered.filter(cc => {
+        const custNorm = String(cc.customer || '').trim().toLowerCase();
+        const cust = customers.find(c => c && ((cc.customerId && c.id === cc.customerId) || (c.name && String(c.name).trim().toLowerCase() === custNorm)));
+        const linkedIds = [cc.txId, ...(Array.isArray(cc.mergedTxIds) ? cc.mergedTxIds : [])].filter(Boolean);
+        const itemsText = linkedIds
+          .map(id => txById.get(id))
+          .filter(Boolean)
+          .flatMap(tx => [tx.id, ...(Array.isArray(tx.items) ? tx.items.flatMap(i => [i.sku, i.id, i.name]) : [])]);
+        const haystack = [
+          cc.id,
+          cc.customer,
+          cc.status,
+          cust?.document,
+          cust?.phone,
+          ...itemsText
+        ].map(v => this.normalizeSearchStr(v)).join(' ');
+        return haystack.includes(searchNorm);
+      });
+    }
+
+    if (filtered.length === 0) {
+      const emptyMsg = searchNorm
+        ? `No se encontraron créditos para "${this.escapeHtml(searchInput.value.trim())}"`
+        : (this.currentCustomerCreditFilter === 'pending'
+            ? 'No hay créditos de clientes con saldo pendiente'
+            : (this.currentCustomerCreditFilter === 'paid' ? 'No hay créditos saldados en el historial' : 'No hay créditos de clientes pendientes'));
+      tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding:2.5rem 1rem; color:var(--text-muted);"><div style="font-size:1.5rem; margin-bottom:0.5rem;">💳</div><div style="font-weight:600;">${emptyMsg}</div><div style="font-size:0.8rem; margin-top:0.25rem;">${searchNorm ? 'Intenta con otro nombre, documento, código o producto.' : 'Las ventas a crédito o planes separe aparecerán aquí.'}</div></td></tr>`;
       return;
     }
-    tbody.innerHTML = activeCredits.map(cc => {
+
+    tbody.innerHTML = filtered.map(cc => {
       let badgeStyle = '';
       let badgeClass = 'badge-warning';
       let statusLabel = this.escapeHtml(cc.status);
@@ -11563,18 +11900,35 @@ class NexusApp {
         badgeStyle = 'style="background:rgba(139,92,246,0.12); color:#8B5CF6; font-weight:700;"';
         statusLabel = '📑 Plan Separe';
       }
+
+      const linkedIds = [...new Set([cc.txId, ...(Array.isArray(cc.mergedTxIds) ? cc.mergedTxIds : [])].filter(Boolean))];
+      const linkedActiveTxs = linkedIds
+        .map(id => txById.get(id))
+        .filter(tx => tx && tx.status !== 'Reversada' && tx.status !== 'Anulada');
+      const totalItems = linkedActiveTxs.reduce((s, tx) => s + (Array.isArray(tx.items) ? tx.items.length : 0), 0);
+      const txCountLabel = linkedActiveTxs.length > 0
+        ? `${linkedActiveTxs.length} factura(s) · ${totalItems} producto(s)`
+        : 'Saldo directo / sin facturas';
+      const custTarget = this.escapeJsAttr(cc.customerId || cc.customer || '');
+
       return `
         <tr>
           <td><b>${this.escapeHtml(cc.id)}</b></td>
-          <td>${this.escapeHtml(cc.customer)}</td>
+          <td>
+            <div style="font-weight:700; color:var(--text-main);">${this.escapeHtml(cc.customer)}</div>
+            <div style="font-size:0.74rem; color:var(--text-muted); margin-top:2px;">${this.escapeHtml(txCountLabel)}</div>
+          </td>
           <td>${this.formatCurrency(cc.totalGranted)}</td>
-          <td><span class="font-bold" style="color:var(--rose-text);">${this.formatCurrency(cc.currentBalance)}</span></td>
-          <td>${this.escapeHtml(cc.dueDate)}</td>
+          <td><span class="font-bold" style="color:${cc.currentBalance > 0 ? 'var(--rose-text)' : 'var(--emerald-text)'};">${this.formatCurrency(cc.currentBalance)}</span></td>
+          <td>${this.escapeHtml(cc.dueDate || '---')}</td>
           <td><span class="badge ${badgeClass}" ${badgeStyle}>${statusLabel}</span></td>
           <td>
             <div class="action-btn-group">
+              <button type="button" class="btn btn-secondary text-xs" style="padding:3px 9px; font-weight:600;" onclick="app.viewCustomerCreditDetail('${this.escapeJsAttr(cc.id)}')" title="Ver facturas, productos y saldo de este crédito">📦 Ver Productos (${linkedActiveTxs.length})</button>
+              <button type="button" class="btn btn-secondary text-xs" style="padding:3px 9px; font-weight:600;" onclick="app.openCustomerMovementsModal('${custTarget}')" title="Ver historial completo del cliente">📋 Movimientos</button>
+              <button type="button" class="btn btn-secondary text-xs" style="padding:3px 9px; font-weight:600;" onclick="app.exportCustomerPaymentsPdf('${custTarget}')" title="Exportar historial del cliente en PDF">📄 PDF</button>
               ${cc.currentBalance > 0 ? `<button class="btn btn-primary text-xs" style="padding:3px 10px;" onclick="app.payCustomerCredit('${this.escapeHtml(cc.id)}')">💳 Registrar Abono</button>
-                <button type="button" class="btn text-xs" style="padding:3px 8px; background:linear-gradient(135deg, #10B981, #059669); color:white; border:none; border-radius:4px; font-weight:600; cursor:pointer; display:inline-flex; align-items:center; gap:3px;" onclick="app.generateAiCollectionMessage('${this.escapeHtml(cc.id)}')" title="Generar Mensaje WhatsApp Persuasivo con Nexus AI">✨ Cobro IA</button>` : `<span class="text-xs" style="color:var(--emerald-text);">Saldado</span>`}
+                <button type="button" class="btn text-xs" style="padding:3px 8px; background:linear-gradient(135deg, #10B981, #059669); color:white; border:none; border-radius:4px; font-weight:600; cursor:pointer; display:inline-flex; align-items:center; gap:3px;" onclick="app.generateAiCollectionMessage('${this.escapeHtml(cc.id)}')" title="Generar Mensaje WhatsApp Persuasivo con Nexus AI">✨ Cobro IA</button>` : `<span class="text-xs" style="color:var(--emerald-text); font-weight:700;">✔ Saldado</span>`}
             </div>
           </td>
         </tr>

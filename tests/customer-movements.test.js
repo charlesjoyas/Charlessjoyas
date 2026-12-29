@@ -246,3 +246,111 @@ test('buildCustomerPaymentsPdfHtml renders Charles Joyas header, all movements w
   assert.doesNotMatch(built.html, /<script>alert\(1\)<\/script>/);
   assert.match(built.html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
 });
+
+test('renderFinCreditosClientesTable supports search bar (by customer, ID, or product), status tabs, and renders Ver Productos button', () => {
+  const { app, App, inputs } = browserHarness();
+  app.renderFinCreditosClientesTable = App.prototype.renderFinCreditosClientesTable.bind(app);
+  const els = inputs({
+    'fin-cred-cli-tbody': '',
+    'badge-cust-cred-all': '',
+    'badge-cust-cred-pending': '',
+    'badge-cust-cred-paid': '',
+    'cust-cred-search-input': '',
+    'cust-cred-tab-all': '',
+    'cust-cred-tab-pending': '',
+    'cust-cred-tab-paid': ''
+  });
+  app.data.customers = [
+    { id: 'CLI-005', name: 'Juan castaño', document: '123456789', phone: '12345688' },
+    { id: 'CLI-006', name: 'Ana María', document: '987654', phone: '300111' }
+  ];
+  app.data.customerCredits = [
+    { id: 'CC-004', customer: 'Juan castaño', totalGranted: 1500000, currentBalance: 800000, dueDate: '2026-12-30', status: 'Al Día', mergedTxIds: ['TX-10', 'TX-11'] },
+    { id: 'CC-005', customer: 'Ana María', totalGranted: 500000, currentBalance: 0, dueDate: '2026-12-15', status: 'Saldado', txId: 'TX-12' }
+  ];
+  app.data.recentTransactions = [
+    { id: 'TX-10', status: 'completed', total: 600000, items: [{ sku: '1203', name: 'ANILLO SOLITARIO ESMERALDA', qty: 1.35 }] },
+    { id: 'TX-11', status: 'completed', total: 900000, items: [{ sku: '804', name: 'CADENA 3 X 1', qty: 2 }] },
+    { id: 'TX-12', status: 'completed', total: 500000, items: [{ sku: '555', name: 'TOPOS ORO', qty: 0.5 }] }
+  ];
+
+  App.prototype.renderFinCreditosClientesTable.call(app);
+  assert.equal(els['badge-cust-cred-all'].innerText, '2');
+  assert.equal(els['badge-cust-cred-pending'].innerText, '1');
+  assert.equal(els['badge-cust-cred-paid'].innerText, '1');
+  assert.match(els['fin-cred-cli-tbody'].innerHTML, /viewCustomerCreditDetail\('CC-004'\)/);
+  assert.match(els['fin-cred-cli-tbody'].innerHTML, /2 factura\(s\) · 2 producto\(s\)/);
+
+  // Filter by product SKU inside credit
+  els['cust-cred-search-input'].value = '1203';
+  App.prototype.filterCustomerCreditsTable.call(app);
+  assert.match(els['fin-cred-cli-tbody'].innerHTML, /CC-004/);
+  assert.doesNotMatch(els['fin-cred-cli-tbody'].innerHTML, /CC-005/);
+
+  // Filter by paid tab
+  els['cust-cred-search-input'].value = '';
+  App.prototype.setCustomerCreditFilter.call(app, 'paid');
+  assert.doesNotMatch(els['fin-cred-cli-tbody'].innerHTML, /CC-004/);
+  assert.match(els['fin-cred-cli-tbody'].innerHTML, /CC-005/);
+});
+
+test('getCustomerCreditDetailReport and viewCustomerCreditDetail show products per invoice and per-invoice pending balances', () => {
+  const { app, App, inputs } = browserHarness();
+  const els = inputs({
+    'cust-cred-detail-title': '',
+    'cust-cred-detail-subtitle': '',
+    'cust-cred-detail-granted': '',
+    'cust-cred-detail-paid': '',
+    'cust-cred-detail-pending': '',
+    'cust-cred-detail-counts': '',
+    'cust-cred-detail-tx-tbody': '',
+    'cust-cred-detail-abonos-tbody': '',
+    'cust-cred-detail-mov-btn': '',
+    'cust-cred-detail-pdf-btn': '',
+    'cust-cred-detail-abono-btn': ''
+  });
+  app.data.customers = [
+    { id: 'CLI-005', docType: 'CC', document: '123456789', name: 'Juan castaño', phone: '12345688' }
+  ];
+  app.data.customerCredits = [
+    { id: 'CC-004', customer: 'Juan castaño', totalGranted: 1931200, currentBalance: 817900, dueDate: '2026-12-30', status: 'Al Día', mergedTxIds: ['TX-98952', 'TX-99012', 'TX-99038', 'TX-98926'] }
+  ];
+  app.data.recentTransactions = [
+    { id: 'TX-98952', timestamp: 100, date: '15/12/2026', paymentMethod: 'Crédito', total: 245700, status: 'completed', items: [{ sku: '835', name: 'TOPOS VAN CLIF', qty: 0.63, unit: 'g', total: 245700 }] },
+    { id: 'TX-99012', timestamp: 200, date: '19/12/2026', paymentMethod: 'Crédito', total: 518700, status: 'completed', items: [{ sku: '904', name: 'DIJE VIRGEN GUADALUPE', qty: 1.33, unit: 'g', total: 518700 }] },
+    { id: 'TX-99038', timestamp: 300, date: '22/12/2026', paymentMethod: 'Crédito', total: 487500, status: 'completed', items: [{ sku: '1065', name: 'DIJE LIBELULA', qty: 0.54, unit: 'g', total: 210600 }, { sku: '677', name: 'TOPO BOLA', qty: 0.71, unit: 'g', total: 276900 }] },
+    { id: 'TX-98926', timestamp: 150, date: '12/12/2026', paymentMethod: 'Crédito', total: 316000, status: 'Reversada', items: [{ sku: '1233', name: 'DIIJE PLACA', qty: 0.81, unit: 'g', total: 316000 }] }
+  ];
+  app.data.abonosVentas = [
+    {
+      id: 'AB-V-1',
+      timestamp: 400,
+      date: '2026-12-22',
+      customer: 'Juan castaño',
+      creditId: 'CC-004',
+      amount: 434000,
+      method: 'Transferencia',
+      targetAccount: 'Cuenta Sharick',
+      cashier: 'ZHARICK CAROLINA',
+      allocations: [
+        { invoiceId: 'TX-98952', creditId: 'CC-004', amount: 245700, reversedAmount: 0 },
+        { invoiceId: 'TX-99012', creditId: 'CC-004', amount: 188300, reversedAmount: 0 }
+      ],
+      status: 'Confirmado'
+    }
+  ];
+
+  const report = app.getCustomerCreditDetailReport('CC-004');
+  assert.equal(report.activeInvoicesCount, 3);
+  assert.equal(report.itemsCount, 4);
+  const tx99012 = report.invoices.find(r => r.tx.id === 'TX-99012');
+  assert.equal(tx99012.paidForTx, 188300);
+  assert.equal(tx99012.pendingForTx, 330400);
+  assert.equal(tx99012.invoiceStatus, 'Abono parcial');
+
+  App.prototype.viewCustomerCreditDetail.call(app, 'CC-004');
+  assert.match(els['cust-cred-detail-tx-tbody'].innerHTML, /DIJE LIBELULA/);
+  assert.match(els['cust-cred-detail-tx-tbody'].innerHTML, /TOPO BOLA/);
+  assert.match(els['cust-cred-detail-abonos-tbody'].innerHTML, /AB-V-1/);
+  assert.equal(els['cust-cred-detail-abono-btn'].style.display, 'inline-flex');
+});
