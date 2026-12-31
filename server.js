@@ -271,8 +271,9 @@ const scrapGoldEnabled = process.env.NEXUS_ENABLE_SCRAP_GOLD !== '0' && (!!proce
 const crmEnabled = process.env.NEXUS_ENABLE_CRM !== '0';
 const {createPushService}=require('./lib/web-push');
 const {createTelemetryService}=require('./lib/telemetry');
+const {createInventoryModeService}=require('./lib/inventory-mode');
 const {waitUntil}=require('@vercel/functions');
-let pushIndexes, telemetryIndexes;
+let pushIndexes, telemetryIndexes, inventoryCountsIndexes;
 async function pushCollection(name) {
   if(!MONGO_URI||!await ensureDbConnected())throw new Error('Push storage unavailable');
   const db=mongoose.connection.db;
@@ -292,6 +293,16 @@ async function telemetryCollection() {
   ]).catch(error=>{telemetryIndexes=null;throw error;});
   await telemetryIndexes;
   return db.collection('telemetry_events');
+}
+async function inventoryCountsCollection() {
+  if(!MONGO_URI||!await ensureDbConnected())return null;
+  const db=mongoose.connection.db;
+  if(!inventoryCountsIndexes)inventoryCountsIndexes=Promise.all([
+    db.collection('inventory_counts').createIndex({sessionId:1,key:1},{unique:true}),
+    db.collection('inventory_counts').createIndex({sessionId:1,updatedAt:-1})
+  ]).catch(error=>{inventoryCountsIndexes=null;throw error;});
+  await inventoryCountsIndexes;
+  return db.collection('inventory_counts');
 }
 async function crmCollection(name) {
   if(!MONGO_URI||!await ensureDbConnected())throw new Error('CRM storage unavailable');
@@ -314,6 +325,11 @@ const telemetryService=createTelemetryService({
   enabled:process.env.NEXUS_ENABLE_TELEMETRY!=='0',
   background:job=>{try{const p=Promise.resolve(job).catch(()=>{});if(process.env.VERCEL)waitUntil(p);}catch(_){}}
 });
+const inventoryModeService=createInventoryModeService({
+  collection:inventoryCountsCollection,
+  readState:()=>readCompactStore(),
+  telemetry:telemetryService
+});
 const stateApi = createStateApi({ read: readStore, readAuth:readAuthStore, readCompact:readCompactStore, readAudit:readAuditEntry, readLogo, compareAndSwap: compareAndSwapStore, secret: AUTH_SECRET, secure: !!process.env.VERCEL, chainLotsEnabled, scrapGoldEnabled,
   onCommitted:pushService.committed,onLogout:pushService.logout,onTelemetry:telemetryService.fromStateEvent });
 app.use('/api/push',stateApi.authorizePush);
@@ -323,6 +339,8 @@ app.delete('/api/push/subscription',pushService.unsubscribe);
 app.post('/api/push/test',pushService.test);
 app.post('/api/telemetry', stateApi.authorizeTelemetry, telemetryService.ingest);
 app.get('/api/telemetry', stateApi.authorizeSuperTelemetry, telemetryService.query);
+app.get('/api/inventory-mode/session', stateApi.authorizeSuperAdmin, inventoryModeService.getSession);
+app.post('/api/inventory-mode/mark', stateApi.authorizeSuperAdmin, inventoryModeService.saveMark);
 app.get('/api/health', (req, res) => res.json({ status: 'ok', mongoConnected, storageMode: MONGO_URI ? 'MongoDB' : 'Local JSON', features: { chainLots: chainLotsEnabled, scrapGold: scrapGoldEnabled, crm: crmEnabled }, timestamp: new Date() }));
 
 // Meta WhatsApp Cloud API Public Webhook (uses verifyToken / HMAC signature, never session cookie)

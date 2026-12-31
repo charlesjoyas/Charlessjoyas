@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8">
-  <meta name="nexus-release" content="e48538719a2186609e123fb2b50cac54e100443f">
+  <meta name="nexus-release" content="66699c47c3ae010b9c8755b05b87a182eb89757e">
   <!-- SEO & Social -->
   <meta name="description" content="Charles Joyas SAS — Sistema POS, Inventario, Taller y ERP para joyería. Control de ventas, compras, créditos y reportes financieros en tiempo real.">
   <meta name="robots" content="noindex, nofollow">
@@ -816,6 +816,19 @@
           <button id="release-update-button" type="button" class="btn btn-primary" onclick="CharlesRelease.reload()">Actualizar página</button>
           <button type="button" class="btn btn-secondary" onclick="CharlesRelease.later()">Más tarde</button>
         </aside>
+        <div id="inventory-mode-banner" style="display:none; margin:0 0 1rem 0; padding:12px 16px; border-radius:10px; background:linear-gradient(90deg,rgba(245,158,11,0.18),rgba(234,88,12,0.12)); border:1px solid rgba(245,158,11,0.55); align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
+          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+            <span style="font-size:1.35rem;">🔒</span>
+            <div>
+              <div style="font-weight:800; color:#b45309; font-size:0.95rem;" id="inventory-banner-title">MODO INVENTARIO ACTIVO — OPERACIONES PAUSADAS</div>
+              <div style="font-size:0.8rem; color:var(--text-secondary);" id="inventory-banner-meta">Conteo físico en curso por Super Admin.</div>
+            </div>
+          </div>
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;" id="inventory-banner-actions">
+            <button type="button" class="btn btn-primary btn-sm" id="btn-banner-open-inv-workbench" onclick="app.openInventoryModeModal()">📦 Abrir Mesa de Conteo</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-banner-close-inv-mode" onclick="app.toggleInventoryMode(false)">🔓 Finalizar / Desbloquear</button>
+          </div>
+        </div>
         <!-- ----------------------------------------------------------------
              PARENT VIEW 1: DASHBOARD & MANAGEMENT PANES
              ---------------------------------------------------------------- -->
@@ -824,7 +837,7 @@
           <div class="sub-view-pane" id="pane-dashboard-inicio">
             <div class="section-header">
               <div>
-                <h1 class="section-title">Panorámica General</h1><button type="button" class="btn" onclick="app.openReconciliation()">Conciliación y auditoría</button><button type="button" class="btn btn-secondary" id="btn-open-telemetry-audit" style="display:none; margin-left:6px;" onclick="app.openTelemetryAudit()">🛡️ Bitácora Forense</button>
+                <h1 class="section-title">Panorámica General</h1><button type="button" class="btn" onclick="app.openReconciliation()">Conciliación y auditoría</button><button type="button" class="btn btn-secondary" id="btn-open-telemetry-audit" style="display:none; margin-left:6px;" onclick="app.openTelemetryAudit()">🛡️ Bitácora Forense</button><button type="button" class="btn btn-secondary" id="btn-open-inventory-mode" style="display:none; margin-left:6px; border-color:rgba(217,119,6,0.55);" onclick="app.openInventoryModeModal()">📦 Modo Inventario</button>
                 <p class="section-subtitle">Métricas en tiempo real, ingresos y rendimiento general de caja.</p>
               </div>
               <button class="btn btn-secondary text-sm" onclick="app.refreshDashboardKPIs()">🔄 Actualizar KPIs</button>
@@ -6367,6 +6380,125 @@
       </div>
       <div class="modal-footer" style="display:flex; justify-content:flex-end; gap:8px;">
         <button type="button" class="btn btn-secondary" onclick="app.closeModal('telemetry-audit-modal')">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- WORKER LOCK OVERLAY DURING MODO INVENTARIO -->
+  <div id="inventory-worker-lock-overlay" style="display:none; position:fixed; inset:0; z-index:14500; background:rgba(15,23,42,0.88); backdrop-filter:blur(8px); align-items:center; justify-content:center; padding:1.25rem;" role="dialog" aria-modal="true" aria-labelledby="inventory-lock-title">
+    <div style="max-width:480px; width:100%; background:var(--surface-bg, #ffffff); color:var(--text-primary, #0f172a); border:2px solid rgba(245,158,11,0.65); border-radius:16px; padding:1.75rem; text-align:center; box-shadow:0 24px 60px rgba(0,0,0,0.45);">
+      <div style="font-size:3rem; line-height:1; margin-bottom:0.75rem;">🔒</div>
+      <h2 id="inventory-lock-title" style="margin:0 0 0.5rem 0; font-size:1.3rem; font-weight:800; color:#b45309;">Inventario Físico en Curso</h2>
+      <p style="margin:0 0 1rem 0; font-size:0.9rem; color:var(--text-secondary, #475569); line-height:1.45;">
+        El <strong>Super Administrador</strong> activó el <strong>Modo Inventario</strong>. Todas las ventas, compras, abonos, gastos y ediciones del sistema están temporalmente pausados para proteger el conteo físico.
+      </p>
+      <div id="inventory-lock-meta" style="background:rgba(245,158,11,0.12); border:1px solid rgba(245,158,11,0.35); border-radius:10px; padding:10px 12px; font-size:0.82rem; color:var(--text-primary, #1e293b); margin-bottom:1.1rem; text-align:left;">
+        Cargando detalles del conteo...
+      </div>
+      <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
+        <button type="button" class="btn btn-primary" id="btn-inv-lock-refresh" onclick="app.syncRemoteDataIfChanged()">🔄 Verificar si ya desbloquearon</button>
+        <button type="button" class="btn btn-secondary" id="btn-inv-lock-logout" onclick="app.logout()">🚪 Cerrar Sesión</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: MODO INVENTARIO (SOLO SUPER ADMIN) -->
+  <div class="modal-backdrop" id="inventory-mode-modal" style="z-index:15060;" role="dialog" aria-modal="true" aria-labelledby="inventory-mode-modal-title">
+    <div class="modal-card modal-card-lg" style="max-width:1180px; width:96%;">
+      <div class="modal-header" style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+        <div>
+          <h3 class="modal-title" id="inventory-mode-modal-title" style="margin:0;">📦 Modo Inventario — Conteo Físico y Cruces</h3>
+          <span style="font-size:0.78rem; color:var(--text-muted);" id="inv-mode-session-subtitle">Solo Super Admin · Conteo aislado sin alterar existencias</span>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <span id="inv-mode-status-pill" class="badge" style="font-size:0.76rem; padding:5px 10px;">INACTIVO</span>
+          <button type="button" class="modal-close-btn" onclick="app.closeModal('inventory-mode-modal')">&times;</button>
+        </div>
+      </div>
+      <div class="modal-body" style="max-height:78vh; overflow-y:auto;">
+        <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; padding:10px 12px; border-radius:10px; border:1px solid var(--border-color); background:var(--canvas-bg); margin-bottom:12px;">
+          <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; flex:1; min-width:260px;">
+            <input type="text" class="form-control" id="inv-mode-session-note" placeholder="Nota de la jornada (ej: Inventario quincenal vitrina 1)" style="flex:1; min-width:220px;">
+            <button type="button" class="btn btn-primary" id="btn-inv-mode-toggle" onclick="app.handleToggleInventoryModeBtn()">🔒 Activar Modo Inventario</button>
+          </div>
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-inv-reload-session" onclick="app.loadInventoryModeSession(true)">🔄 Actualizar marcas</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-inv-export-pdf" onclick="app.exportInventoryModePdf()">📄 Exportar PDF Inventario</button>
+          </div>
+        </div>
+
+        <div id="inv-mode-kpi-strip" style="display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:8px; margin-bottom:10px;"></div>
+        <div id="inv-mode-category-summary" style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;"></div>
+
+        <div style="display:flex; gap:8px; border-bottom:1px solid var(--border-color); padding-bottom:8px; margin-bottom:10px; flex-wrap:wrap;">
+          <button type="button" class="btn btn-primary btn-sm" id="inv-tab-btn-count" onclick="app.switchInventoryModeTab('count')">📋 Conteo Activo</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="inv-tab-btn-zero" onclick="app.switchInventoryModeTab('zero')">📦 Stock 0 / Sobrantes Físicos</button>
+        </div>
+
+        <!-- TAB 1: CONTEO ACTIVO -->
+        <div id="inv-pane-count">
+          <div style="display:grid; grid-template-columns:1.6fr 1fr 1fr auto; gap:8px; margin-bottom:10px;">
+            <input type="text" class="form-control" id="inv-count-search" placeholder="🔎 Escanear SKU (+ Enter) o buscar nombre / peso..." oninput="app.renderInventoryModeTable()" onkeydown="app.handleInventoryScanKey(event)">
+            <select class="form-control" id="inv-count-category" onchange="app.renderInventoryModeTable()">
+              <option value="ALL">Todas las categorías</option>
+            </select>
+            <select class="form-control" id="inv-count-status-filter" onchange="app.renderInventoryModeTable()">
+              <option value="ALL">Todos los estados</option>
+              <option value="pending">⏳ Pendientes por contar</option>
+              <option value="verified">✅ Verificados</option>
+              <option value="missing">❌ Faltantes</option>
+              <option value="cross_confirmed">🔄 Cruce confirmado</option>
+              <option value="note">⚠️ Con novedad</option>
+              <option value="anomalies">🔎 Con alerta técnica / unidad</option>
+            </select>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="app.clearInventoryModeFilters()">Limpiar</button>
+          </div>
+          <div style="max-height:330px; overflow:auto; border:1px solid var(--border-color); border-radius:8px;">
+            <table class="data-table" style="width:100%; font-size:0.81rem;">
+              <thead>
+                <tr>
+                  <th>SKU / Cat</th>
+                  <th>Producto</th>
+                  <th>Stock BD / Medida</th>
+                  <th>Estado Conteo</th>
+                  <th style="text-align:right;">Acciones Rápidas</th>
+                </tr>
+              </thead>
+              <tbody id="inv-count-tbody">
+                <tr><td colspan="5" style="text-align:center; padding:1.25rem; color:var(--text-muted);">Abre Modo Inventario para cargar productos.</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div id="inv-cross-match-panel" style="display:none; margin-top:10px; padding:12px; border-radius:10px; border:1px solid rgba(234,88,12,0.45); background:rgba(245,158,11,0.08);"></div>
+        </div>
+
+        <!-- TAB 2: STOCK 0 / SOBRANTES -->
+        <div id="inv-pane-zero" style="display:none;">
+          <div style="display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap; align-items:center;">
+            <input type="text" class="form-control" id="inv-zero-search" placeholder="🔎 Buscar SKU en Stock 0 (ej: 0435, 771, 890) o nombre..." style="flex:1; min-width:240px;" oninput="app.renderInventoryZeroList()">
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-inv-add-unlisted-surplus" onclick="app.addUnlistedInventorySurplus()">➕ Registrar sobrante no encontrado en BD</button>
+          </div>
+          <div style="max-height:300px; overflow:auto; border:1px solid var(--border-color); border-radius:8px; margin-bottom:10px;">
+            <table class="data-table" style="width:100%; font-size:0.81rem;">
+              <thead>
+                <tr>
+                  <th>SKU / Cat</th>
+                  <th>Producto en Stock 0</th>
+                  <th>Última Factura / Causa en BD</th>
+                  <th style="text-align:right;">Acción</th>
+                </tr>
+              </thead>
+              <tbody id="inv-zero-tbody">
+                <tr><td colspan="4" style="text-align:center; padding:1.25rem; color:var(--text-muted);">Busca un código para revisar su factura y marcarlo si está en físico.</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div id="inv-surpluses-list" style="border:1px solid var(--border-color); border-radius:8px; padding:10px 12px; background:var(--canvas-bg);"></div>
+        </div>
+      </div>
+      <div class="modal-footer" style="display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+        <span style="font-size:0.78rem; color:var(--text-muted);">Cada marca se guarda al instante en la base de datos separada (`inventory_counts`).</span>
+        <button type="button" class="btn btn-secondary" onclick="app.closeModal('inventory-mode-modal')">Cerrar</button>
       </div>
     </div>
   </div>

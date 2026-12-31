@@ -313,6 +313,666 @@ class NexusApp {
     }
   }
 
+  /* --------------------------------------------------------------------------
+     MODO INVENTARIO: BLOQUEO GLOBAL + CONTEO FÍSICO + CRUCES AUTOMÁTICOS
+     -------------------------------------------------------------------------- */
+  isInventoryModeActive() {
+    return Boolean(this.data?.store?.inventoryMode?.active);
+  }
+
+  getInventoryProductGrams(p) {
+    if (!p) return 0;
+    return NexusSafety.physicalGrams(p);
+  }
+
+  updateInventoryModeUI() {
+    const mode = this.data?.store?.inventoryMode || { active: false };
+    const active = Boolean(mode.active);
+    const superRole = this.isSuperAdminRole(this.currentUser?.role);
+
+    const openBtn = document.getElementById('btn-open-inventory-mode');
+    if (openBtn) {
+      openBtn.style.display = superRole ? 'inline-flex' : 'none';
+      openBtn.textContent = active ? '📦 Modo Inventario (ACTIVO)' : '📦 Modo Inventario';
+    }
+
+    const banner = document.getElementById('inventory-mode-banner');
+    if (banner) {
+      banner.style.display = active && this.currentUser ? 'flex' : 'none';
+      const bannerActions = document.getElementById('inventory-banner-actions');
+      if (bannerActions) bannerActions.style.display = superRole ? 'flex' : 'none';
+      const metaEl = document.getElementById('inventory-banner-meta');
+      if (metaEl && active) {
+        const startedAtStr = mode.startedAt ? new Date(mode.startedAt).toLocaleString('es-CO', { dateStyle: 'short', timeStyle: 'short' }) : '';
+        metaEl.textContent = `Sesión ${mode.sessionId || ''} • Activado por ${mode.startedByName || 'Super Admin'}${startedAtStr ? ` (${startedAtStr})` : ''}${mode.note ? ` — ${mode.note}` : ''}`;
+      }
+    }
+
+    const overlay = document.getElementById('inventory-worker-lock-overlay');
+    if (overlay) {
+      const shouldLock = Boolean(active && this.currentUser && !superRole);
+      overlay.style.display = shouldLock ? 'flex' : 'none';
+      if (shouldLock) {
+        const lockMeta = document.getElementById('inventory-lock-meta');
+        if (lockMeta) {
+          const startedAtStr = mode.startedAt ? new Date(mode.startedAt).toLocaleString('es-CO', { dateStyle: 'short', timeStyle: 'short' }) : '-';
+          lockMeta.innerHTML = `
+            <div><strong>Sesión:</strong> ${this.escapeHtml(mode.sessionId || '-')}</div>
+            <div><strong>Activado por:</strong> ${this.escapeHtml(mode.startedByName || 'Super Admin')}</div>
+            <div><strong>Inicio:</strong> ${this.escapeHtml(startedAtStr)}</div>
+            ${mode.note ? `<div><strong>Nota:</strong> ${this.escapeHtml(mode.note)}</div>` : ''}
+          `;
+        }
+      }
+    }
+
+    const modal = document.getElementById('inventory-mode-modal');
+    if (modal?.classList?.contains('open')) {
+      const pill = document.getElementById('inv-mode-status-pill');
+      const toggleBtn = document.getElementById('btn-inv-mode-toggle');
+      const noteInput = document.getElementById('inv-mode-session-note');
+      if (pill) {
+        pill.textContent = active ? '● ACTIVO (Trabajadores bloqueados 🔒)' : '○ INACTIVO (Operación normal)';
+        pill.style.background = active ? '#fef3c7' : '#e2e8f0';
+        pill.style.color = active ? '#92400e' : '#334155';
+      }
+      if (toggleBtn) {
+        toggleBtn.textContent = active ? '🔓 Finalizar y Desbloquear Trabajadores' : '🔒 Activar Modo Inventario (Pausar Trabajadores)';
+        toggleBtn.className = active ? 'btn btn-danger' : 'btn btn-primary';
+      }
+      if (noteInput && active && mode.note && !noteInput.value) {
+        noteInput.value = mode.note;
+      }
+      this.renderInventoryModeSummary();
+      this.renderInventoryModeTable();
+      this.renderInventoryZeroList();
+    }
+  }
+
+  openInventoryModeModal() {
+    if (!this.isSuperAdminRole(this.currentUser?.role)) {
+      this.showToast('Solo Super Admin puede abrir el Modo Inventario.', 'danger');
+      return;
+    }
+    const catSelect = document.getElementById('inv-count-category');
+    if (catSelect) {
+      const prev = catSelect.value || 'ALL';
+      const cats = (this.data?.categories || []).map(c => c.name || c.id).filter(Boolean);
+      const uniqueCats = [...new Set(cats)].sort((a, b) => a.localeCompare(b));
+      catSelect.innerHTML = `<option value="ALL">Todas las categorías</option>${uniqueCats.map(c => `<option value="${this.escapeHtml(c)}">${this.escapeHtml(c)}</option>`).join('')}`;
+      if (prev && (prev === 'ALL' || uniqueCats.includes(prev))) catSelect.value = prev;
+    }
+    this._invModeEntries ||= {};
+    this._invModeSurpluses ||= [];
+    this.openModal('inventory-mode-modal');
+    this.updateInventoryModeUI();
+    this.loadInventoryModeSession(false);
+  }
+
+  switchInventoryModeTab(tab = 'count') {
+    const countPane = document.getElementById('inv-pane-count');
+    const zeroPane = document.getElementById('inv-pane-zero');
+    const countBtn = document.getElementById('inv-tab-btn-count');
+    const zeroBtn = document.getElementById('inv-tab-btn-zero');
+    const isCount = tab !== 'zero';
+    if (countPane) countPane.style.display = isCount ? 'block' : 'none';
+    if (zeroPane) zeroPane.style.display = isCount ? 'none' : 'block';
+    if (countBtn) countBtn.className = isCount ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm';
+    if (zeroBtn) zeroBtn.className = isCount ? 'btn btn-secondary btn-sm' : 'btn btn-primary btn-sm';
+    if (!isCount) this.renderInventoryZeroList();
+  }
+
+  clearInventoryModeFilters() {
+    const s = document.getElementById('inv-count-search');
+    const c = document.getElementById('inv-count-category');
+    const f = document.getElementById('inv-count-status-filter');
+    if (s) s.value = '';
+    if (c) c.value = 'ALL';
+    if (f) f.value = 'ALL';
+    this.renderInventoryModeTable();
+  }
+
+  async handleToggleInventoryModeBtn() {
+    await this.toggleInventoryMode(!this.isInventoryModeActive());
+  }
+
+  async toggleInventoryMode(activate) {
+    if (!this.isSuperAdminRole(this.currentUser?.role)) {
+      this.showToast('Solo Super Admin puede activar o desactivar el Modo Inventario.', 'danger');
+      return false;
+    }
+    const targetState = Boolean(activate);
+    const note = String(document.getElementById('inv-mode-session-note')?.value || '').trim();
+    const confirmMsg = targetState
+      ? '¿Activar Modo Inventario ahora?\n\nEsto bloqueará ventas, compras, abonos, gastos y ediciones para todos los trabajadores no-Super Admin.'
+      : '¿Finalizar el Modo Inventario y desbloquear a todos los trabajadores?';
+    if (typeof confirm === 'function' && !confirm(confirmMsg)) return false;
+
+    try {
+      await this.executeFinancialOperation('toggleInventoryMode', {
+        active: targetState,
+        note,
+        reason: targetState ? 'Activación de Modo Inventario' : 'Finalización y cierre de Modo Inventario'
+      });
+      this.updateInventoryModeUI();
+      if (targetState) {
+        await this.loadInventoryModeSession(false);
+        this.showToast('🔒 Modo Inventario activado: trabajadores pausados.', 'success');
+      } else {
+        this.showToast('🔓 Modo Inventario finalizado: operación normal restaurada.', 'success');
+      }
+      return true;
+    } catch (err) {
+      this.showToast(err.message || 'No se pudo cambiar el Modo Inventario.', 'danger');
+      return false;
+    }
+  }
+
+  async loadInventoryModeSession(showFeedback = false) {
+    if (!this.isSuperAdminRole(this.currentUser?.role)) return;
+    if (typeof window === 'undefined' || !window.location || typeof fetch !== 'function') return;
+    try {
+      const mode = this.data?.store?.inventoryMode || {};
+      const sid = mode.sessionId || mode.lastSessionId || '';
+      const qs = sid ? `?sessionId=${encodeURIComponent(sid)}` : '';
+      const res = await fetch(`/api/inventory-mode/session${qs}`, { cache: 'no-store' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'No se pudo cargar la sesión.');
+      this._invModeSessionId = data.sessionId || sid || 'default';
+      this._invModeEntries = data.entries || {};
+      this._invModeSurpluses = Array.isArray(data.surpluses) ? data.surpluses : [];
+      const subEl = document.getElementById('inv-mode-session-subtitle');
+      if (subEl) subEl.textContent = `Sesión ${this._invModeSessionId} · Solo Super Admin · Conteo aislado sin alterar existencias`;
+      this.renderInventoryModeSummary();
+      this.renderInventoryModeTable();
+      this.renderInventoryZeroList();
+      if (showFeedback) this.showToast('✅ Marcas de inventario actualizadas.', 'success');
+    } catch (err) {
+      if (showFeedback) this.showToast(err.message || 'Error cargando sesión de inventario.', 'danger');
+    }
+  }
+
+  async saveInventoryMark(productId, status, extra = {}) {
+    if (!this.isSuperAdminRole(this.currentUser?.role)) return;
+    const p = productId ? (this.data?.products || []).find(item => item.id === productId) : null;
+    const sid = this.data?.store?.inventoryMode?.sessionId || this._invModeSessionId || this.data?.store?.inventoryMode?.lastSessionId || 'default';
+    const payload = {
+      sessionId: sid,
+      productId: p ? p.id : (productId || null),
+      sku: extra.sku || p?.sku || '',
+      productName: extra.productName || p?.name || '',
+      category: p?.category || extra.category || '',
+      categoryName: this.getInventoryCategoryLabel(p || { categoryName: extra.categoryName || 'General' }),
+      measureType: p?.measureType || extra.measureType || 'Pesaje',
+      expectedGrams: p ? this.getInventoryProductGrams(p) : (extra.expectedGrams ?? 0),
+      expectedUnits: p ? Number(p.stock || 0) : (extra.expectedUnits ?? 0),
+      status,
+      note: extra.note || '',
+      crossSku: extra.crossSku || '',
+      actualGrams: extra.actualGrams !== undefined ? extra.actualGrams : null
+    };
+    try {
+      const res = await fetch('/api/inventory-mode/mark', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'No se pudo guardar la marca.');
+      this._invModeSessionId = data.sessionId || sid;
+      this._invModeEntries ||= {};
+      this._invModeSurpluses ||= [];
+      if (status === 'surplus') {
+        const key = data.entry?.key;
+        this._invModeSurpluses = this._invModeSurpluses.filter(s => s.key !== key);
+        if (data.entry) this._invModeSurpluses.unshift(data.entry);
+      } else if (productId) {
+        if (data.cleared) delete this._invModeEntries[productId];
+        else if (data.entry) this._invModeEntries[productId] = data.entry;
+      }
+      if (status === 'missing' && productId) this._invSelectedProductId = productId;
+      this.renderInventoryModeSummary();
+      this.renderInventoryModeTable();
+      this.renderInventoryZeroList();
+      if (status === 'missing' && productId) this.inspectInventoryProduct(productId);
+      else if (this._invSelectedProductId === productId) this.inspectInventoryProduct(productId);
+    } catch (err) {
+      this.showToast(err.message || 'No se pudo guardar la marca.', 'danger');
+    }
+  }
+
+  hasInventoryProductAnomaly(p) {
+    if (!p) return false;
+    const isUnit = p.measureType === 'Unidades' && !NexusSafety.isExtraInventory(p, this.data?.categories);
+    const hasWeirdFraction = isUnit && Math.abs((Number(p.stock || 0) % 1)) > 0.0001;
+    const hasWeirdName = /@/.test(String(p.name || ''));
+    const hasCompletedTxWhileActive = Number(p.stock || 0) > 0.000001 && (this.data?.recentTransactions || []).some(tx => tx.status === 'completed' && (tx.items || []).some(i => i.id === p.id) && isUnit && Number(p.stock || 0) <= 1);
+    return hasWeirdFraction || hasWeirdName || hasCompletedTxWhileActive;
+  }
+
+  computeInventoryModeMetrics() {
+    const products = (this.data?.products || []).filter(p => p && p.status !== 'inactive' && Number(p.stock || 0) > 0.000001);
+    const entries = this._invModeEntries || {};
+    const surpluses = this._invModeSurpluses || [];
+    const byCat = new Map();
+    const totals = { softwareCount: products.length, softwareGrams: 0, verifiedCount: 0, verifiedGrams: 0, missingCount: 0, missingGrams: 0, crossCount: 0, noteCount: 0, pendingCount: 0, surplusCount: surpluses.length, surplusGrams: 0 };
+
+    for (const p of products) {
+      const g = this.getInventoryProductGrams(p);
+      const cat = this.getInventoryCategoryLabel(p);
+      const st = entries[p.id]?.status || 'pending';
+      totals.softwareGrams += g;
+      if (!byCat.has(cat)) byCat.set(cat, { category: cat, softwareCount: 0, softwareGrams: 0, verifiedCount: 0, verifiedGrams: 0, missingCount: 0, missingGrams: 0 });
+      const c = byCat.get(cat);
+      c.softwareCount++;
+      c.softwareGrams += g;
+      if (st === 'verified') { totals.verifiedCount++; totals.verifiedGrams += g; c.verifiedCount++; c.verifiedGrams += g; }
+      else if (st === 'missing') { totals.missingCount++; totals.missingGrams += g; c.missingCount++; c.missingGrams += g; }
+      else if (st === 'cross_confirmed') { totals.crossCount++; }
+      else if (st === 'note') { totals.noteCount++; }
+      else { totals.pendingCount++; }
+    }
+    for (const s of surpluses) {
+      totals.surplusGrams += Number(s.actualGrams ?? s.expectedGrams ?? 0) || 0;
+    }
+    return { totals, byCategory: [...byCat.values()].sort((a, b) => b.softwareGrams - a.softwareGrams) };
+  }
+
+  renderInventoryModeSummary() {
+    const kpiEl = document.getElementById('inv-mode-kpi-strip');
+    const catEl = document.getElementById('inv-mode-category-summary');
+    const { totals, byCategory } = this.computeInventoryModeMetrics();
+    const fmtG = v => `${Number(v || 0).toFixed(2)} g`;
+    if (kpiEl) {
+      kpiEl.innerHTML = `
+        <div style="background:var(--canvas-bg); border:1px solid var(--border-color); border-radius:8px; padding:8px 10px;"><div style="font-size:0.7rem; font-weight:700; color:var(--text-muted);">SOFTWARE ACTIVO</div><div style="font-size:1.05rem; font-weight:800;">${totals.softwareCount} pzs · ${fmtG(totals.softwareGrams)}</div></div>
+        <div style="background:rgba(16,185,129,0.1); border:1px solid rgba(16,185,129,0.35); border-radius:8px; padding:8px 10px;"><div style="font-size:0.7rem; font-weight:700; color:#065f46;">VERIFICADOS ✅</div><div style="font-size:1.05rem; font-weight:800; color:#047857;">${totals.verifiedCount} pzs · ${fmtG(totals.verifiedGrams)}</div></div>
+        <div style="background:rgba(239,68,68,0.1); border:1px solid rgba(239,68,68,0.35); border-radius:8px; padding:8px 10px;"><div style="font-size:0.7rem; font-weight:700; color:#991b1b;">FALTANTES ❌</div><div style="font-size:1.05rem; font-weight:800; color:#b91c1c;">${totals.missingCount} pzs · ${fmtG(totals.missingGrams)}</div></div>
+        <div style="background:rgba(245,158,11,0.1); border:1px solid rgba(245,158,11,0.4); border-radius:8px; padding:8px 10px;"><div style="font-size:0.7rem; font-weight:700; color:#92400e;">CRUCE / NOVEDAD 🔄⚠️</div><div style="font-size:1.05rem; font-weight:800; color:#b45309;">${totals.crossCount} cruces · ${totals.noteCount} notas</div></div>
+        <div style="background:rgba(59,130,246,0.1); border:1px solid rgba(59,130,246,0.35); border-radius:8px; padding:8px 10px;"><div style="font-size:0.7rem; font-weight:700; color:#1e40af;">SOBRANTES STOCK 0 📦</div><div style="font-size:1.05rem; font-weight:800; color:#1d4ed8;">${totals.surplusCount} pzs · ${fmtG(totals.surplusGrams)}</div></div>
+      `;
+    }
+    if (catEl) {
+      catEl.innerHTML = byCategory.slice(0, 8).map(c => `
+        <span class="badge" style="background:var(--canvas-bg); border:1px solid var(--border-color); font-size:0.72rem; padding:4px 8px;">
+          <b>${this.escapeHtml(c.category)}:</b> ${c.softwareGrams.toFixed(2)}g | ✅ ${c.verifiedGrams.toFixed(2)}g${c.missingGrams > 0 ? ` | <span style="color:#dc2626;">❌ ${c.missingGrams.toFixed(2)}g</span>` : ''}
+        </span>
+      `).join('');
+    }
+  }
+
+  handleInventoryScanKey(event) {
+    if (!event || event.key !== 'Enter') return;
+    event.preventDefault();
+    const q = NexusSafety.sku(document.getElementById('inv-count-search')?.value || '');
+    if (!q) return;
+    const activeMatch = (this.data?.products || []).find(p => p && p.status !== 'inactive' && Number(p.stock || 0) > 0.000001 && NexusSafety.sku(p.sku) === q);
+    if (activeMatch) {
+      this._invSelectedProductId = activeMatch.id;
+      this.renderInventoryModeTable();
+      this.inspectInventoryProduct(activeMatch.id);
+      return;
+    }
+    const zeroMatch = (this.data?.products || []).find(p => p && (p.status === 'out_of_stock' || Number(p.stock || 0) <= 0.000001) && NexusSafety.sku(p.sku) === q);
+    if (zeroMatch) {
+      const zeroInput = document.getElementById('inv-zero-search');
+      if (zeroInput) zeroInput.value = document.getElementById('inv-count-search')?.value || '';
+      this.switchInventoryModeTab('zero');
+      this.showToast(`SKU ${zeroMatch.sku} aparece en Stock 0 en BD. Abriendo pestaña de Sobrantes.`, 'warning');
+    }
+  }
+
+  renderInventoryModeTable() {
+    const tbody = document.getElementById('inv-count-tbody');
+    if (!tbody) return;
+    const qRaw = String(document.getElementById('inv-count-search')?.value || '').trim().toLowerCase();
+    const qNorm = NexusSafety.sku(qRaw);
+    const catFilter = document.getElementById('inv-count-category')?.value || 'ALL';
+    const stFilter = document.getElementById('inv-count-status-filter')?.value || 'ALL';
+    const entries = this._invModeEntries || {};
+
+    const list = (this.data?.products || []).filter(p => {
+      if (!p || p.status === 'inactive' || Number(p.stock || 0) <= 0.000001) return false;
+      const cat = this.getInventoryCategoryLabel(p);
+      if (catFilter !== 'ALL' && cat !== catFilter) return false;
+      const st = entries[p.id]?.status || 'pending';
+      if (stFilter === 'anomalies') {
+        if (!this.hasInventoryProductAnomaly(p)) return false;
+      } else if (stFilter !== 'ALL' && st !== stFilter) {
+        return false;
+      }
+      if (!qRaw) return true;
+      const skuMatch = String(p.sku || '').toLowerCase().includes(qRaw) || (qNorm && NexusSafety.sku(p.sku) === qNorm);
+      const nameMatch = String(p.name || '').toLowerCase().includes(qRaw);
+      const weightMatch = String(p.pieceWeight || p.stock || '').includes(qRaw);
+      return skuMatch || nameMatch || weightMatch;
+    }).sort((a, b) => {
+      const order = { missing: 0, note: 1, cross_confirmed: 2, pending: 3, verified: 4 };
+      const sa = order[entries[a.id]?.status || 'pending'] ?? 3;
+      const sb = order[entries[b.id]?.status || 'pending'] ?? 3;
+      if (sa !== sb) return sa - sb;
+      return String(a.sku || '').localeCompare(String(b.sku || ''), 'es', { numeric: true });
+    });
+
+    if (list.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; padding:1.25rem; color:var(--text-muted);">No hay productos activos para los filtros seleccionados.</td></tr>';
+      return;
+    }
+
+    const badgeMap = {
+      pending: '<span class="badge" style="background:#e2e8f0; color:#334155;">⏳ Pendiente</span>',
+      verified: '<span class="badge" style="background:#d1fae5; color:#065f46;">✅ Verificado</span>',
+      missing: '<span class="badge" style="background:#fee2e2; color:#991b1b;">❌ Faltante</span>',
+      cross_confirmed: '<span class="badge" style="background:#ffedd5; color:#9a3412;">🔄 Cruce</span>',
+      note: '<span class="badge" style="background:#fef3c7; color:#92400e;">⚠️ Novedad</span>'
+    };
+
+    const capped = list.slice(0, 200);
+    tbody.innerHTML = capped.map(p => {
+      const entry = entries[p.id];
+      const st = entry?.status || 'pending';
+      const grams = this.getInventoryProductGrams(p);
+      const unitLabel = p.measureType === 'Unidades' ? `${p.stock} u.${grams > 0 ? ` (${grams.toFixed(2)} g)` : ''}` : `${Number(p.stock || 0).toFixed(2)} g`;
+      const anomaly = this.hasInventoryProductAnomaly(p);
+      const selectedBg = this._invSelectedProductId === p.id ? 'background:rgba(245,158,11,0.12);' : '';
+      return `<tr style="${selectedBg}">
+        <td><strong>${this.escapeHtml(p.sku)}</strong><br><span style="font-size:0.7rem; color:var(--text-muted);">${this.escapeHtml(this.getInventoryCategoryLabel(p))}</span></td>
+        <td>
+          <div><strong>${this.escapeHtml(p.name)}</strong>${anomaly ? ' <span title="Alerta técnica o unidad fraccionada" style="color:#d97706;">⚠️</span>' : ''}</div>
+          ${entry?.note ? `<div style="font-size:0.72rem; color:#92400e;">📝 ${this.escapeHtml(entry.note)}</div>` : ''}
+        </td>
+        <td>${this.escapeHtml(unitLabel)}<br><span style="font-size:0.7rem; color:var(--text-muted);">${this.escapeHtml(p.measureType || 'Pesaje')}</span></td>
+        <td>${badgeMap[st] || badgeMap.pending}</td>
+        <td style="text-align:right; white-space:nowrap;">
+          <button type="button" class="btn btn-sm" style="background:#10b981; color:#fff; padding:3px 8px;" title="Verificado en físico" onclick="app.saveInventoryMark('${this.escapeHtml(p.id)}','verified')">✅</button>
+          <button type="button" class="btn btn-sm" style="background:#ef4444; color:#fff; padding:3px 8px;" title="No aparece (Faltante) + buscar cruces" onclick="app.saveInventoryMark('${this.escapeHtml(p.id)}','missing')">❌</button>
+          <button type="button" class="btn btn-secondary btn-sm" style="padding:3px 8px;" title="Agregar novedad o nota" onclick="app.promptInventoryNote('${this.escapeHtml(p.id)}')">⚠️</button>
+          <button type="button" class="btn btn-secondary btn-sm" style="padding:3px 8px;" title="Ver pistas de cruce / auditoría" onclick="app.inspectInventoryProduct('${this.escapeHtml(p.id)}')">🔍</button>
+          ${st !== 'pending' ? `<button type="button" class="btn btn-secondary btn-sm" style="padding:3px 7px;" title="Volver a pendiente" onclick="app.saveInventoryMark('${this.escapeHtml(p.id)}','pending')">↺</button>` : ''}
+        </td>
+      </tr>`;
+    }).join('') + (list.length > 200 ? `<tr><td colspan="5" style="text-align:center; font-size:0.76rem; color:var(--text-muted);">Mostrando 200 de ${list.length} productos. Usa el buscador para filtrar más rápido.</td></tr>` : '');
+  }
+
+  promptInventoryNote(productId) {
+    const p = (this.data?.products || []).find(item => item.id === productId);
+    if (!p) return;
+    const prevNote = this._invModeEntries?.[productId]?.note || '';
+    const note = typeof prompt === 'function' ? prompt(`Novedad o nota para SKU ${p.sku} (${p.name}):`, prevNote) : prevNote;
+    if (note === null) return;
+    this.saveInventoryMark(productId, 'note', { note: String(note).trim() });
+  }
+
+  computeInventoryCrossMatches(product) {
+    if (!product) return { soldSisters: [], sameWeightSales: [], lotSales: [], anomalies: [] };
+    const products = this.data?.products || [];
+    const txs = (this.data?.recentTransactions || []).filter(t => t && t.status === 'completed');
+    const targetSku = NexusSafety.sku(product.sku);
+    const targetWords = String(product.name || '').toLowerCase().replace(/[^a-z0-9áéíóúñ]+/g, ' ').trim().split(/\s+/).filter(w => w.length >= 3);
+    const targetGrams = this.getInventoryProductGrams(product);
+    const targetCat = String(product.category || '').toLowerCase();
+
+    const latestTxForProduct = (pid, sku) => {
+      const nSku = NexusSafety.sku(sku);
+      for (let i = txs.length - 1; i >= 0; i--) {
+        const tx = txs[i];
+        if ((tx.items || []).some(it => (pid && it.id === pid) || (nSku && NexusSafety.sku(it.sku) === nSku))) {
+          return tx;
+        }
+      }
+      return null;
+    };
+
+    const soldSisters = products.filter(other => {
+      if (!other || other.id === product.id) return false;
+      if (Number(other.stock || 0) > 0.000001 && other.status !== 'out_of_stock') return false;
+      const otherWords = String(other.name || '').toLowerCase().replace(/[^a-z0-9áéíóúñ]+/g, ' ').trim().split(/\s+/);
+      const shared = targetWords.filter(w => otherWords.includes(w));
+      return shared.length >= Math.min(2, targetWords.length) && NexusSafety.sku(other.sku) !== targetSku;
+    }).slice(0, 6).map(other => ({ product: other, tx: latestTxForProduct(other.id, other.sku) }));
+
+    const sameWeightSales = [];
+    if (targetGrams > 0.05) {
+      for (let i = txs.length - 1; i >= 0 && sameWeightSales.length < 6; i--) {
+        const tx = txs[i];
+        for (const it of (tx.items || [])) {
+          if (NexusSafety.sku(it.sku) === targetSku) continue;
+          const itemGrams = Number(it.pieceWeight || 0) > 0 ? Number(it.pieceWeight) : Number(it.qty ?? it.quantity ?? 0);
+          if (Math.abs(itemGrams - targetGrams) <= 0.015) {
+            sameWeightSales.push({ tx, item: it, grams: itemGrams });
+            break;
+          }
+        }
+      }
+    }
+
+    const bulkSkus = new Set(['1265', '1266', 'cad 001', '2026', '2027']);
+    const lotSales = [];
+    for (let i = txs.length - 1; i >= 0 && lotSales.length < 5; i--) {
+      const tx = txs[i];
+      for (const it of (tx.items || [])) {
+        if (bulkSkus.has(NexusSafety.sku(it.sku)) || /\blote\b/i.test(String(it.name || ''))) {
+          const pMatch = products.find(x => x.id === it.id);
+          if (!pMatch || String(pMatch.category || '').toLowerCase() === targetCat) {
+            lotSales.push({ tx, item: it });
+            break;
+          }
+        }
+      }
+    }
+
+    const anomalies = [];
+    if (product.measureType === 'Unidades' && !NexusSafety.isExtraInventory(product, this.data?.categories)) {
+      if (Math.abs((Number(product.stock || 0) % 1)) > 0.0001) anomalies.push('Stock de Unidades con decimales fraccionados.');
+      const tx = latestTxForProduct(product.id, product.sku);
+      if (tx) anomalies.push(`Ya tiene venta completada (${tx.id} · ${tx.date} · ${tx.cashier}) pero aún conserva stock.`);
+    }
+    if (/@/.test(String(product.name || ''))) anomalies.push('Nombre de producto sospechoso (@): revisar registro o historial.');
+
+    return { soldSisters, sameWeightSales, lotSales, anomalies };
+  }
+
+  inspectInventoryProduct(productId) {
+    this._invSelectedProductId = productId;
+    const panel = document.getElementById('inv-cross-match-panel');
+    const p = (this.data?.products || []).find(item => item.id === productId);
+    if (!panel || !p) return;
+    const info = this.computeInventoryCrossMatches(p);
+    panel.style.display = 'block';
+    const sistersHtml = info.soldSisters.length
+      ? info.soldSisters.map(({ product: s, tx }) => `<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:4px 0; border-bottom:1px dashed var(--border-color); flex-wrap:wrap;"><span><b>SKU ${this.escapeHtml(s.sku)}</b> (${this.escapeHtml(s.name)}) — ${tx ? `Vendido en <b>${this.escapeHtml(tx.id)}</b> el ${this.escapeHtml(tx.date || '')} (${this.escapeHtml(tx.cashier || '')})` : 'Sin venta reciente en historial'}</span><button type="button" class="btn btn-secondary btn-sm" onclick="app.confirmInventoryCrossMatch('${this.escapeHtml(p.id)}','${this.escapeHtml(s.sku)}')">🔄 Confirmar cruce</button></div>`).join('')
+      : '<div style="color:var(--text-muted);">Sin hermanas del mismo nombre en Stock 0.</div>';
+    const weightHtml = info.sameWeightSales.length
+      ? info.sameWeightSales.map(({ tx, item, grams }) => `<div>• <b>${this.escapeHtml(tx.id)}</b> (${this.escapeHtml(tx.date || '')}, ${this.escapeHtml(tx.cashier || '')}) vendió SKU <b>${this.escapeHtml(item.sku)}</b> (${this.escapeHtml(item.name || '')}) — ${grams.toFixed(2)} g</div>`).join('')
+      : '<div style="color:var(--text-muted);">Sin ventas recientes con el mismo peso (±0.01g).</div>';
+    const lotHtml = info.lotSales.length
+      ? info.lotSales.map(({ tx, item }) => `<div>• <b>${this.escapeHtml(tx.id)}</b> (${this.escapeHtml(tx.date || '')}, ${this.escapeHtml(tx.cashier || '')}) usó lote <b>${this.escapeHtml(item.sku)}</b></div>`).join('')
+      : '<div style="color:var(--text-muted);">Sin ventas recientes por lote en esta categoría.</div>';
+
+    panel.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">
+        <strong>🔍 Pistas Automáticas de Cruce — SKU ${this.escapeHtml(p.sku)} (${this.escapeHtml(p.name)} · ${this.getInventoryProductGrams(p).toFixed(2)} g)</strong>
+        <button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('inv-cross-match-panel').style.display='none'">Ocultar</button>
+      </div>
+      ${info.anomalies.length ? `<div style="margin-bottom:8px; padding:6px 10px; border-radius:6px; background:#fee2e2; color:#991b1b; font-size:0.78rem;">⚠️ ${info.anomalies.map(a => this.escapeHtml(a)).join(' | ')}</div>` : ''}
+      <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:10px; font-size:0.78rem;">
+        <div><div style="font-weight:700; margin-bottom:4px;">👥 Hermanas vendidas (Stock 0)</div>${sistersHtml}</div>
+        <div><div style="font-weight:700; margin-bottom:4px;">⚖️ Ventas recientes del mismo peso</div>${weightHtml}</div>
+        <div><div style="font-weight:700; margin-bottom:4px;">📦 Ventas recientes con código de lote</div>${lotHtml}</div>
+      </div>
+    `;
+  }
+
+  confirmInventoryCrossMatch(productId, crossSku) {
+    this.saveInventoryMark(productId, 'cross_confirmed', {
+      crossSku,
+      note: `Cruce físico confirmado con SKU vendido ${crossSku}`
+    });
+  }
+
+  renderInventoryZeroList() {
+    const tbody = document.getElementById('inv-zero-tbody');
+    const surpEl = document.getElementById('inv-surpluses-list');
+    if (tbody) {
+      const qRaw = String(document.getElementById('inv-zero-search')?.value || '').trim().toLowerCase();
+      const qNorm = NexusSafety.sku(qRaw);
+      const zeroProducts = (this.data?.products || []).filter(p => {
+        if (!p || (Number(p.stock || 0) > 0.000001 && p.status !== 'out_of_stock')) return false;
+        if (!qRaw) return false;
+        return String(p.sku || '').toLowerCase().includes(qRaw)
+          || (qNorm && NexusSafety.sku(p.sku) === qNorm)
+          || String(p.name || '').toLowerCase().includes(qRaw);
+      }).slice(0, 80);
+
+      if (!qRaw) {
+        tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; padding:1.25rem; color:var(--text-muted);">Escribe un código SKU (ej: 0435, 771, 890) para ver su última factura en BD o marcarlo como sobrante físico.</td></tr>';
+      } else if (!zeroProducts.length) {
+        tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; padding:1.25rem; color:var(--text-muted);">Ese SKU no aparece en Stock 0 en BD. Puedes registrarlo abajo como sobrante sin registro en BD.</td></tr>';
+      } else {
+        const txs = this.data?.recentTransactions || [];
+        const purchases = this.data?.purchases || [];
+        tbody.innerHTML = zeroProducts.map(p => {
+          const nSku = NexusSafety.sku(p.sku);
+          const lastTx = [...txs].reverse().find(t => (t.items || []).some(it => it.id === p.id || (nSku && NexusSafety.sku(it.sku) === nSku)));
+          const lastPo = [...purchases].reverse().find(po => po.productId === p.id || (nSku && NexusSafety.sku(po.sku) === nSku));
+          const causeText = lastTx
+            ? `Factura <b>${this.escapeHtml(lastTx.id)}</b> (${this.escapeHtml(lastTx.date || '')}) · ${this.escapeHtml(lastTx.cashier || '')} · ${this.escapeHtml(lastTx.status || '')}`
+            : (lastPo ? `Compra <b>${this.escapeHtml(lastPo.id)}</b> (${this.escapeHtml(lastPo.status || '')})` : 'Sin venta ni compra vinculada en historial');
+          return `<tr>
+            <td><strong>${this.escapeHtml(p.sku)}</strong><br><span style="font-size:0.7rem; color:var(--text-muted);">${this.escapeHtml(this.getInventoryCategoryLabel(p))}</span></td>
+            <td><strong>${this.escapeHtml(p.name)}</strong><br><span style="font-size:0.72rem; color:var(--text-muted);">Peso ref: ${Number(p.pieceWeight || p.weight || 0).toFixed(2)} g</span></td>
+            <td style="font-size:0.76rem;">${causeText}</td>
+            <td style="text-align:right;"><button type="button" class="btn btn-primary btn-sm" onclick="app.markInventorySurplus('${this.escapeHtml(p.id)}')">📦 Marcar Sobrante</button></td>
+          </tr>`;
+        }).join('');
+      }
+    }
+
+    if (surpEl) {
+      const surpluses = this._invModeSurpluses || [];
+      surpEl.innerHTML = surpluses.length
+        ? `<div style="font-weight:700; font-size:0.82rem; margin-bottom:6px;">📦 Sobrantes físicos registrados en esta sesión (${surpluses.length}):</div>${surpluses.map(s => `<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:4px 0; border-bottom:1px dashed var(--border-color); font-size:0.78rem;"><span><b>SKU ${this.escapeHtml(s.sku || s.key)}</b> — ${this.escapeHtml(s.productName || 'Sin nombre')} (${Number(s.actualGrams ?? 0).toFixed(2)} g)${s.note ? ` · 📝 ${this.escapeHtml(s.note)}` : ''}</span><span style="color:var(--text-muted);">${this.escapeHtml(s.updatedByName || '')}</span></div>`).join('')}`
+        : '<span style="font-size:0.78rem; color:var(--text-muted);">Aún no hay sobrantes físicos marcados en esta sesión.</span>';
+    }
+  }
+
+  markInventorySurplus(productId) {
+    const p = (this.data?.products || []).find(item => item.id === productId);
+    if (!p) return;
+    const defaultG = Number(p.pieceWeight || p.weight || 0) || '';
+    const gStr = typeof prompt === 'function' ? prompt(`Peso físico (g) encontrado para SKU ${p.sku} (${p.name}):`, String(defaultG)) : String(defaultG);
+    if (gStr === null) return;
+    const note = typeof prompt === 'function' ? prompt('Observación del sobrante (ej: Sigue en vitrina tras factura TX-...):', '') : '';
+    if (note === null) return;
+    this.saveInventoryMark(p.id, 'surplus', {
+      sku: p.sku,
+      productName: p.name,
+      actualGrams: Number(gStr) || 0,
+      note: String(note || '').trim()
+    });
+  }
+
+  addUnlistedInventorySurplus() {
+    const sku = typeof prompt === 'function' ? prompt('Código SKU escrito en la etiqueta física:', '') : '';
+    if (!sku || !String(sku).trim()) return;
+    const name = typeof prompt === 'function' ? prompt('Descripción de la prenda:', '') : '';
+    if (name === null) return;
+    const gStr = typeof prompt === 'function' ? prompt('Peso físico en gramos (g):', '0') : '0';
+    if (gStr === null) return;
+    this.saveInventoryMark(null, 'surplus', {
+      sku: String(sku).trim(),
+      productName: String(name || 'Prenda sin registro en BD').trim(),
+      actualGrams: Number(gStr) || 0,
+      note: 'Sobrante físico sin coincidencia activa en BD'
+    });
+  }
+
+  buildInventoryModePdfHtml() {
+    const storeName = this.data?.store?.name || 'Charles Joyas';
+    const mode = this.data?.store?.inventoryMode || {};
+    const sid = this._invModeSessionId || mode.sessionId || mode.lastSessionId || 'Actual';
+    const { totals, byCategory } = this.computeInventoryModeMetrics();
+    const entries = this._invModeEntries || {};
+    const surpluses = this._invModeSurpluses || [];
+    const products = (this.data?.products || []).filter(p => p && p.status !== 'inactive' && Number(p.stock || 0) > 0.000001);
+    const missingRows = products.filter(p => entries[p.id]?.status === 'missing');
+    const crossRows = products.filter(p => ['cross_confirmed', 'note'].includes(entries[p.id]?.status));
+    const fmtG = v => `${Number(v || 0).toFixed(2)} g`;
+
+    const html = `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Inventario ${this.escapeHtml(sid)}</title>
+    <style>
+      @page { size: letter; margin: 14mm; }
+      body { font-family: Arial, sans-serif; color: #0f172a; font-size: 11px; line-height: 1.4; }
+      h1 { font-size: 17px; margin: 0 0 4px 0; }
+      h2 { font-size: 13px; margin: 14px 0 6px 0; border-bottom: 1px solid #cbd5e1; padding-bottom: 3px; }
+      .grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin: 10px 0; }
+      .box { border: 1px solid #cbd5e1; border-radius: 6px; padding: 7px 9px; background: #f8fafc; }
+      .box small { display: block; color: #475569; font-size: 9px; font-weight: 700; }
+      .box strong { font-size: 12px; }
+      table { width: 100%; border-collapse: collapse; margin-top: 6px; }
+      th, td { border: 1px solid #cbd5e1; padding: 5px 6px; text-align: left; }
+      th { background: #f1f5f9; font-size: 10px; }
+    </style></head><body>
+      <h1>📦 Informe Oficial de Conteo Físico — ${this.escapeHtml(storeName)}</h1>
+      <div>Sesión: <b>${this.escapeHtml(sid)}</b> · Generado: <b>${this.escapeHtml(new Date().toLocaleString('es-CO'))}</b> · Responsable: <b>${this.escapeHtml(this.currentUser?.name || 'Super Admin')}</b></div>
+      ${mode.note ? `<div>Nota: ${this.escapeHtml(mode.note)}</div>` : ''}
+      <div class="grid">
+        <div class="box"><small>SOFTWARE ACTIVO</small><strong>${totals.softwareCount} pzs (${fmtG(totals.softwareGrams)})</strong></div>
+        <div class="box"><small>VERIFICADOS ✅</small><strong>${totals.verifiedCount} pzs (${fmtG(totals.verifiedGrams)})</strong></div>
+        <div class="box"><small>FALTANTES ❌</small><strong>${totals.missingCount} pzs (${fmtG(totals.missingGrams)})</strong></div>
+        <div class="box"><small>CRUCES / NOTAS 🔄</small><strong>${totals.crossCount + totals.noteCount} pzs</strong></div>
+        <div class="box"><small>SOBRANTES 📦</small><strong>${totals.surplusCount} pzs (${fmtG(totals.surplusGrams)})</strong></div>
+      </div>
+      <h2>Cuadre por Categoría (Gramos)</h2>
+      <table><thead><tr><th>Categoría</th><th>Software (pzs / g)</th><th>Verificados (pzs / g)</th><th>Faltantes (pzs / g)</th></tr></thead>
+      <tbody>${byCategory.map(c => `<tr><td>${this.escapeHtml(c.category)}</td><td>${c.softwareCount} pzs / ${fmtG(c.softwareGrams)}</td><td>${c.verifiedCount} pzs / ${fmtG(c.verifiedGrams)}</td><td>${c.missingCount} pzs / ${fmtG(c.missingGrams)}</td></tr>`).join('')}</tbody></table>
+      <h2>Faltantes Confirmados (${missingRows.length})</h2>
+      <table><thead><tr><th>SKU</th><th>Categoría</th><th>Producto</th><th>Peso / Stock</th><th>Nota</th></tr></thead>
+      <tbody>${missingRows.length ? missingRows.map(p => `<tr><td>${this.escapeHtml(p.sku)}</td><td>${this.escapeHtml(this.getInventoryCategoryLabel(p))}</td><td>${this.escapeHtml(p.name)}</td><td>${fmtG(this.getInventoryProductGrams(p))}</td><td>${this.escapeHtml(entries[p.id]?.note || '')}</td></tr>`).join('') : '<tr><td colspan="5">Sin faltantes marcados.</td></tr>'}</tbody></table>
+      <h2>Cruces y Novedades (${crossRows.length})</h2>
+      <table><thead><tr><th>SKU</th><th>Producto</th><th>Estado</th><th>Detalle</th></tr></thead>
+      <tbody>${crossRows.length ? crossRows.map(p => `<tr><td>${this.escapeHtml(p.sku)}</td><td>${this.escapeHtml(p.name)}</td><td>${this.escapeHtml(entries[p.id]?.status || '')}</td><td>${this.escapeHtml(entries[p.id]?.note || '')}</td></tr>`).join('') : '<tr><td colspan="4">Sin cruces ni novedades.</td></tr>'}</tbody></table>
+      <h2>Sobrantes Físicos Encontrados en Stock 0 (${surpluses.length})</h2>
+      <table><thead><tr><th>SKU</th><th>Producto</th><th>Peso Físico</th><th>Observación</th></tr></thead>
+      <tbody>${surpluses.length ? surpluses.map(s => `<tr><td>${this.escapeHtml(s.sku || s.key)}</td><td>${this.escapeHtml(s.productName || '')}</td><td>${fmtG(s.actualGrams || 0)}</td><td>${this.escapeHtml(s.note || '')}</td></tr>`).join('') : '<tr><td colspan="4">Sin sobrantes registrados.</td></tr>'}</tbody></table>
+    </body></html>`;
+    return { html, filename: `Inventario-${sid}` };
+  }
+
+  async exportInventoryModePdf() {
+    if (!this.isSuperAdminRole(this.currentUser?.role)) return false;
+    const built = this.buildInventoryModePdfHtml();
+    if (typeof document === 'undefined' || typeof document.createElement !== 'function' || !document.body) {
+      return built;
+    }
+    let printIframe = document.getElementById('supplier-pdf-print-iframe');
+    if (!printIframe) {
+      printIframe = document.createElement('iframe');
+      printIframe.id = 'supplier-pdf-print-iframe';
+      printIframe.setAttribute('aria-hidden', 'true');
+      document.body.appendChild(printIframe);
+    }
+    printIframe.setAttribute('style', 'position:fixed; right:-9999px; bottom:-9999px; width:820px; height:1000px; border:0; opacity:0; pointer-events:none;');
+    const doc = printIframe.contentDocument || printIframe.contentWindow?.document;
+    if (!doc) {
+      this.showToast('No se pudo preparar la vista de exportación PDF.', 'danger');
+      return false;
+    }
+    doc.open();
+    doc.write(built.html);
+    doc.close();
+    const prevTitle = document.title;
+    try {
+      document.title = built.filename;
+      printIframe.contentWindow.focus();
+      printIframe.contentWindow.print();
+      this.showToast('Reporte de Inventario listo para guardar como PDF.', 'success');
+      return true;
+    } finally {
+      setTimeout(() => { document.title = prevTitle; }, 1000);
+    }
+  }
+
   exportReconciliationReport() {
     const report=NexusReconciliation.report(this.data),blob=new Blob([JSON.stringify(report,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');
     a.href=url;a.download='conciliacion-charles-joyas.json';a.click();URL.revokeObjectURL(url);
@@ -1289,6 +1949,7 @@ class NexusApp {
     // Only rebuild Chart.js instances when the dashboard is visible — avoids
     // destroying/recreating 4 charts on every CRUD operation in other modules.
     if (typeof this.initCharts === 'function' && this.currentSubView === 'inicio') this.initCharts();
+    this.updateInventoryModeUI?.();
   }
 
   getGramsFromProduct(p) {
@@ -2235,6 +2896,7 @@ class NexusApp {
     if (telNavBtn) telNavBtn.style.display = superRole ? 'inline-flex' : 'none';
     const telSecCard = document.getElementById('superadmin-telemetry-card');
     if (telSecCard) telSecCard.style.display = superRole ? 'block' : 'none';
+    this.updateInventoryModeUI?.();
 
     if (roleEl) {
       const role = this.currentUser.role || 'Usuario';
