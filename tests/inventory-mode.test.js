@@ -29,7 +29,7 @@ function setupInventoryModeServer() {
     secret: 'test-only-signing-secret-more-than-32-characters'
   });
 
-  const call = async (handler, body = {}, session = '', query = {}, method = null) => {
+  const call = async (handler, body = {}, session = '', query = {}, method = null, extraHeaders = null) => {
     const res = {
       statusCode: 200,
       headers: {},
@@ -46,7 +46,7 @@ function setupInventoryModeServer() {
     await fn({
       method: isGet ? 'GET' : 'POST',
       ip: '127.0.0.1',
-      headers: { 'x-nexus-client': 'stabilized-v1', 'user-agent': 'NodeTest/1.0', cookie: session },
+      headers: extraHeaders || { 'x-nexus-client': 'stabilized-v1', 'user-agent': 'NodeTest/1.0', cookie: session },
       body: clone(body),
       query
     }, res);
@@ -172,8 +172,13 @@ test('inventory_counts service isolates marks, surpluses and rejects non-super-a
   const m2 = await call('saveMark', { productId: 'P2', sku: '891', productName: 'Aro Trebol VC', expectedGrams: 1.5, status: 'missing', note: 'No visto en vitrina' }, adminCookie);
   assert.equal(m2.statusCode, 200);
 
-  const surp = await call('saveMark', { sku: '0435', productName: 'Anillo Encontrado', actualGrams: 1.15, status: 'surplus', note: 'En exhibidor aunque BD dice 0' }, adminCookie);
+  const surp = await call('saveMark', { sku: '0435', productName: 'Anillo Encontrado', actualGrams: '1,15', status: 'surplus', note: 'En exhibidor aunque BD dice 0' }, adminCookie);
   assert.equal(surp.statusCode, 200);
+  assert.equal(surp.body.entry.actualGrams, 1.15);
+
+  // Missing X-Nexus-Client CSRF header on POST /api/inventory-mode/mark must return 403
+  const noCsrf = await call('saveMark', { productId: 'P1', sku: '0775', status: 'verified' }, adminCookie, {}, 'POST', { cookie: adminCookie });
+  assert.equal(noCsrf.statusCode, 403);
 
   const sess = await call('getSession', {}, adminCookie, {}, 'GET');
   assert.equal(sess.statusCode, 200);
@@ -183,24 +188,33 @@ test('inventory_counts service isolates marks, surpluses and rejects non-super-a
   assert.equal(sess.body.surpluses.length, 1);
   assert.equal(sess.body.surpluses[0].actualGrams, 1.15);
 
-  // Clearing P1 back to pending removes the mark cleanly
+  // Clearing P1 and deleting surplus SUP:435 back to pending cleanly removes both
   const clr = await call('saveMark', { productId: 'P1', sku: '0775', status: 'pending' }, adminCookie);
   assert.equal(clr.statusCode, 200);
   assert.equal(clr.body.cleared, true);
+  const clrSurp = await call('saveMark', { key: surp.body.entry.key, status: 'pending' }, adminCookie);
+  assert.equal(clrSurp.statusCode, 200);
+  assert.equal(clrSurp.body.cleared, true);
   const sess2 = await call('getSession', {}, adminCookie, {}, 'GET');
   assert.equal(sess2.body.entries.P1, undefined);
+  assert.equal(sess2.body.surpluses.length, 0);
 });
 
-test('frontend cross-match detector, metrics and inventory PDF builder work safely', () => {
+test('frontend cross-match detector, extras exclusion, escapeJsArg and PDF builder work safely', () => {
   const { app } = browserHarness();
+  app.data.categories = [
+    { id: 'cat-general', name: 'NACIONAL' },
+    { id: 'cat-extras', name: 'MANILLAS TEJIDAS', isExtra: true, type: 'extras', inventoryScope: 'extra' }
+  ];
   app.data.products = [
-    product({ id: 'P10', sku: '775', name: 'Pulso Gucci Oro', measureType: 'Pesaje', stock: 2.06, weight: 0, pieceWeight: 0 }),
-    product({ id: 'P11', sku: '774', name: 'Pulso Gucci Oro', measureType: 'Pesaje', stock: 0, status: 'out_of_stock' })
+    product({ id: 'P10', sku: "775'A", name: 'Pulso Gucci Oro', category: 'cat-general', categoryName: 'NACIONAL', measureType: 'Pesaje', stock: 2.06, weight: 0, pieceWeight: 0 }),
+    product({ id: 'P11', sku: '774', name: 'Pulso Gucci Oro', category: 'cat-general', categoryName: 'NACIONAL', measureType: 'Pesaje', stock: 0, status: 'out_of_stock' }),
+    product({ id: 'P12', sku: 'EXT-1', name: 'Manilla Tejida', category: 'cat-extras', categoryName: 'MANILLAS TEJIDAS', measureType: 'Unidades', weightUnit: 'u.', unit: 'u.', stock: 100, isExtra: false })
   ];
   app.data.recentTransactions = [
     { id: 'TX-200', date: '30/12/2026', cashier: 'Zharick', status: 'completed', items: [{ id: 'P11', sku: '774', name: 'Pulso Gucci Oro', qty: 2.06, quantity: 2.06, measureType: 'Pesaje', unit: 'g', pieceWeight: 0, price: 350000, total: 721000 }] }
   ];
-  app._invModeEntries = { P10: { status: 'missing', note: 'Buscar en vitrina' } };
+  app._invModeEntries = { P10: { status: 'cross_confirmed', crossSku: '774', note: 'Cruce verificado' } };
   app._invModeSurpluses = [{ key: 'SUP:0435', sku: '0435', productName: 'Dije Sol', actualGrams: 0.92, note: 'Encontrado en mostrador' }];
 
   const cross = app.computeInventoryCrossMatches(app.data.products[0]);
@@ -208,12 +222,17 @@ test('frontend cross-match detector, metrics and inventory PDF builder work safe
   assert.equal(cross.soldSisters[0].product.sku, '774');
   assert.equal(cross.sameWeightSales.length, 1);
 
+  assert.equal(app.getInventoryProductGrams(app.data.products[2]), 0);
   const { totals } = app.computeInventoryModeMetrics();
-  assert.equal(totals.softwareCount, 1);
-  assert.equal(totals.missingCount, 1);
+  assert.equal(totals.softwareCount, 2);
+  assert.equal(totals.softwareGrams, 2.06);
+  assert.equal(totals.crossCount, 1);
+  assert.equal(totals.crossGrams, 2.06);
   assert.equal(totals.surplusCount, 1);
 
+  assert.equal(app.escapeJsArg("775'A"), '&quot;775&#039;A&quot;');
   const pdf = app.buildInventoryModePdfHtml();
   assert.match(pdf.html, /Pulso Gucci Oro/);
   assert.match(pdf.html, /0435/);
+  assert.match(pdf.html, /Cruce SKU/);
 });

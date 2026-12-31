@@ -320,9 +320,21 @@ class NexusApp {
     return Boolean(this.data?.store?.inventoryMode?.active);
   }
 
+  escapeJsArg(val) {
+    return this.escapeHtml(JSON.stringify(String(val ?? '')));
+  }
+
   getInventoryProductGrams(p) {
-    if (!p) return 0;
-    return NexusSafety.physicalGrams(p);
+    return this.getGramsFromProduct(p);
+  }
+
+  async checkInventoryLockStatus() {
+    await this.syncRemoteDataIfChanged();
+    if (this.isInventoryModeActive()) {
+      this.showToast('🔒 El Modo Inventario sigue activo. Espera a que Super Admin finalice el conteo.', 'info');
+    } else {
+      this.showToast('🔓 Modo Inventario finalizado. Ya puedes operar con normalidad.', 'success');
+    }
   }
 
   updateInventoryModeUI() {
@@ -397,7 +409,8 @@ class NexusApp {
     const catSelect = document.getElementById('inv-count-category');
     if (catSelect) {
       const prev = catSelect.value || 'ALL';
-      const cats = (this.data?.categories || []).map(c => c.name || c.id).filter(Boolean);
+      const activeProds = (this.data?.products || []).filter(p => p && p.status !== 'inactive' && Number(p.stock || 0) > 0.000001);
+      const cats = activeProds.map(p => this.getInventoryCategoryLabel(p)).filter(Boolean);
       const uniqueCats = [...new Set(cats)].sort((a, b) => a.localeCompare(b));
       catSelect.innerHTML = `<option value="ALL">Todas las categorías</option>${uniqueCats.map(c => `<option value="${this.escapeHtml(c)}">${this.escapeHtml(c)}</option>`).join('')}`;
       if (prev && (prev === 'ALL' || uniqueCats.includes(prev))) catSelect.value = prev;
@@ -407,6 +420,7 @@ class NexusApp {
     this.openModal('inventory-mode-modal');
     this.updateInventoryModeUI();
     this.loadInventoryModeSession(false);
+    setTimeout(() => { document.getElementById('inv-count-search')?.focus?.(); }, 50);
   }
 
   switchInventoryModeTab(tab = 'count') {
@@ -475,7 +489,7 @@ class NexusApp {
       const mode = this.data?.store?.inventoryMode || {};
       const sid = mode.sessionId || mode.lastSessionId || '';
       const qs = sid ? `?sessionId=${encodeURIComponent(sid)}` : '';
-      const res = await fetch(`/api/inventory-mode/session${qs}`, { cache: 'no-store' });
+      const res = await fetch(`/api/inventory-mode/session${qs}`, { cache: 'no-store', signal: AbortSignal.timeout(30000) });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'No se pudo cargar la sesión.');
       this._invModeSessionId = data.sessionId || sid || 'default';
@@ -498,6 +512,7 @@ class NexusApp {
     const sid = this.data?.store?.inventoryMode?.sessionId || this._invModeSessionId || this.data?.store?.inventoryMode?.lastSessionId || 'default';
     const payload = {
       sessionId: sid,
+      key: extra.key || undefined,
       productId: p ? p.id : (productId || null),
       sku: extra.sku || p?.sku || '',
       productName: extra.productName || p?.name || '',
@@ -514,18 +529,21 @@ class NexusApp {
     try {
       const res = await fetch('/api/inventory-mode/mark', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
+        headers: { 'Content-Type': 'application/json', 'X-Nexus-Client': 'stabilized-v1' },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(30000)
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'No se pudo guardar la marca.');
       this._invModeSessionId = data.sessionId || sid;
       this._invModeEntries ||= {};
       this._invModeSurpluses ||= [];
+      const resKey = data.entry?.key || extra.key;
       if (status === 'surplus') {
-        const key = data.entry?.key;
-        this._invModeSurpluses = this._invModeSurpluses.filter(s => s.key !== key);
+        this._invModeSurpluses = this._invModeSurpluses.filter(s => s.key !== resKey);
         if (data.entry) this._invModeSurpluses.unshift(data.entry);
+      } else if (data.cleared && resKey && String(resKey).startsWith('SUP:')) {
+        this._invModeSurpluses = this._invModeSurpluses.filter(s => s.key !== resKey);
       } else if (productId) {
         if (data.cleared) delete this._invModeEntries[productId];
         else if (data.entry) this._invModeEntries[productId] = data.entry;
@@ -555,20 +573,20 @@ class NexusApp {
     const entries = this._invModeEntries || {};
     const surpluses = this._invModeSurpluses || [];
     const byCat = new Map();
-    const totals = { softwareCount: products.length, softwareGrams: 0, verifiedCount: 0, verifiedGrams: 0, missingCount: 0, missingGrams: 0, crossCount: 0, noteCount: 0, pendingCount: 0, surplusCount: surpluses.length, surplusGrams: 0 };
+    const totals = { softwareCount: products.length, softwareGrams: 0, verifiedCount: 0, verifiedGrams: 0, missingCount: 0, missingGrams: 0, crossCount: 0, crossGrams: 0, noteCount: 0, pendingCount: 0, surplusCount: surpluses.length, surplusGrams: 0 };
 
     for (const p of products) {
       const g = this.getInventoryProductGrams(p);
       const cat = this.getInventoryCategoryLabel(p);
       const st = entries[p.id]?.status || 'pending';
       totals.softwareGrams += g;
-      if (!byCat.has(cat)) byCat.set(cat, { category: cat, softwareCount: 0, softwareGrams: 0, verifiedCount: 0, verifiedGrams: 0, missingCount: 0, missingGrams: 0 });
+      if (!byCat.has(cat)) byCat.set(cat, { category: cat, softwareCount: 0, softwareGrams: 0, verifiedCount: 0, verifiedGrams: 0, missingCount: 0, missingGrams: 0, crossCount: 0, crossGrams: 0 });
       const c = byCat.get(cat);
       c.softwareCount++;
       c.softwareGrams += g;
       if (st === 'verified') { totals.verifiedCount++; totals.verifiedGrams += g; c.verifiedCount++; c.verifiedGrams += g; }
       else if (st === 'missing') { totals.missingCount++; totals.missingGrams += g; c.missingCount++; c.missingGrams += g; }
-      else if (st === 'cross_confirmed') { totals.crossCount++; }
+      else if (st === 'cross_confirmed') { totals.crossCount++; totals.crossGrams += g; c.crossCount++; c.crossGrams += g; }
       else if (st === 'note') { totals.noteCount++; }
       else { totals.pendingCount++; }
     }
@@ -588,7 +606,7 @@ class NexusApp {
         <div style="background:var(--canvas-bg); border:1px solid var(--border-color); border-radius:8px; padding:8px 10px;"><div style="font-size:0.7rem; font-weight:700; color:var(--text-muted);">SOFTWARE ACTIVO</div><div style="font-size:1.05rem; font-weight:800;">${totals.softwareCount} pzs · ${fmtG(totals.softwareGrams)}</div></div>
         <div style="background:rgba(16,185,129,0.1); border:1px solid rgba(16,185,129,0.35); border-radius:8px; padding:8px 10px;"><div style="font-size:0.7rem; font-weight:700; color:#065f46;">VERIFICADOS ✅</div><div style="font-size:1.05rem; font-weight:800; color:#047857;">${totals.verifiedCount} pzs · ${fmtG(totals.verifiedGrams)}</div></div>
         <div style="background:rgba(239,68,68,0.1); border:1px solid rgba(239,68,68,0.35); border-radius:8px; padding:8px 10px;"><div style="font-size:0.7rem; font-weight:700; color:#991b1b;">FALTANTES ❌</div><div style="font-size:1.05rem; font-weight:800; color:#b91c1c;">${totals.missingCount} pzs · ${fmtG(totals.missingGrams)}</div></div>
-        <div style="background:rgba(245,158,11,0.1); border:1px solid rgba(245,158,11,0.4); border-radius:8px; padding:8px 10px;"><div style="font-size:0.7rem; font-weight:700; color:#92400e;">CRUCE / NOVEDAD 🔄⚠️</div><div style="font-size:1.05rem; font-weight:800; color:#b45309;">${totals.crossCount} cruces · ${totals.noteCount} notas</div></div>
+        <div style="background:rgba(245,158,11,0.1); border:1px solid rgba(245,158,11,0.4); border-radius:8px; padding:8px 10px;"><div style="font-size:0.7rem; font-weight:700; color:#92400e;">CRUCE / NOVEDAD 🔄⚠️</div><div style="font-size:1.05rem; font-weight:800; color:#b45309;">${totals.crossCount} (${fmtG(totals.crossGrams)}) · ${totals.noteCount} notas</div></div>
         <div style="background:rgba(59,130,246,0.1); border:1px solid rgba(59,130,246,0.35); border-radius:8px; padding:8px 10px;"><div style="font-size:0.7rem; font-weight:700; color:#1e40af;">SOBRANTES STOCK 0 📦</div><div style="font-size:1.05rem; font-weight:800; color:#1d4ed8;">${totals.surplusCount} pzs · ${fmtG(totals.surplusGrams)}</div></div>
       `;
     }
@@ -672,23 +690,27 @@ class NexusApp {
       const entry = entries[p.id];
       const st = entry?.status || 'pending';
       const grams = this.getInventoryProductGrams(p);
-      const unitLabel = p.measureType === 'Unidades' ? `${p.stock} u.${grams > 0 ? ` (${grams.toFixed(2)} g)` : ''}` : `${Number(p.stock || 0).toFixed(2)} g`;
+      const isLot = NexusSafety.isChainLot(p);
+      const unitLabel = isLot
+        ? `${Number(p.stockUnits || 0)} cad. · ${Number(p.stock || 0).toFixed(2)} g`
+        : (p.measureType === 'Unidades' ? `${p.stock} u.${grams > 0 ? ` (${grams.toFixed(2)} g)` : ''}` : `${Number(p.stock || 0).toFixed(2)} g`);
       const anomaly = this.hasInventoryProductAnomaly(p);
       const selectedBg = this._invSelectedProductId === p.id ? 'background:rgba(245,158,11,0.12);' : '';
+      const idArg = this.escapeJsArg(p.id);
       return `<tr style="${selectedBg}">
         <td><strong>${this.escapeHtml(p.sku)}</strong><br><span style="font-size:0.7rem; color:var(--text-muted);">${this.escapeHtml(this.getInventoryCategoryLabel(p))}</span></td>
         <td>
           <div><strong>${this.escapeHtml(p.name)}</strong>${anomaly ? ' <span title="Alerta técnica o unidad fraccionada" style="color:#d97706;">⚠️</span>' : ''}</div>
           ${entry?.note ? `<div style="font-size:0.72rem; color:#92400e;">📝 ${this.escapeHtml(entry.note)}</div>` : ''}
         </td>
-        <td>${this.escapeHtml(unitLabel)}<br><span style="font-size:0.7rem; color:var(--text-muted);">${this.escapeHtml(p.measureType || 'Pesaje')}</span></td>
+        <td>${this.escapeHtml(unitLabel)}<br><span style="font-size:0.7rem; color:var(--text-muted);">${this.escapeHtml(isLot ? 'Lote Cadenas' : (p.measureType || 'Pesaje'))}</span></td>
         <td>${badgeMap[st] || badgeMap.pending}</td>
         <td style="text-align:right; white-space:nowrap;">
-          <button type="button" class="btn btn-sm" style="background:#10b981; color:#fff; padding:3px 8px;" title="Verificado en físico" onclick="app.saveInventoryMark('${this.escapeHtml(p.id)}','verified')">✅</button>
-          <button type="button" class="btn btn-sm" style="background:#ef4444; color:#fff; padding:3px 8px;" title="No aparece (Faltante) + buscar cruces" onclick="app.saveInventoryMark('${this.escapeHtml(p.id)}','missing')">❌</button>
-          <button type="button" class="btn btn-secondary btn-sm" style="padding:3px 8px;" title="Agregar novedad o nota" onclick="app.promptInventoryNote('${this.escapeHtml(p.id)}')">⚠️</button>
-          <button type="button" class="btn btn-secondary btn-sm" style="padding:3px 8px;" title="Ver pistas de cruce / auditoría" onclick="app.inspectInventoryProduct('${this.escapeHtml(p.id)}')">🔍</button>
-          ${st !== 'pending' ? `<button type="button" class="btn btn-secondary btn-sm" style="padding:3px 7px;" title="Volver a pendiente" onclick="app.saveInventoryMark('${this.escapeHtml(p.id)}','pending')">↺</button>` : ''}
+          <button type="button" class="btn btn-sm" style="background:#10b981; color:#fff; padding:3px 8px;" title="Verificado en físico" onclick="app.saveInventoryMark(${idArg},'verified')">✅</button>
+          <button type="button" class="btn btn-sm" style="background:#ef4444; color:#fff; padding:3px 8px;" title="No aparece (Faltante) + buscar cruces" onclick="app.saveInventoryMark(${idArg},'missing')">❌</button>
+          <button type="button" class="btn btn-secondary btn-sm" style="padding:3px 8px;" title="Agregar novedad o nota" onclick="app.promptInventoryNote(${idArg})">⚠️</button>
+          <button type="button" class="btn btn-secondary btn-sm" style="padding:3px 8px;" title="Ver pistas de cruce / auditoría" onclick="app.inspectInventoryProduct(${idArg})">🔍</button>
+          ${st !== 'pending' ? `<button type="button" class="btn btn-secondary btn-sm" style="padding:3px 7px;" title="Volver a pendiente" onclick="app.saveInventoryMark(${idArg},'pending')">↺</button>` : ''}
         </td>
       </tr>`;
     }).join('') + (list.length > 200 ? `<tr><td colspan="5" style="text-align:center; font-size:0.76rem; color:var(--text-muted);">Mostrando 200 de ${list.length} productos. Usa el buscador para filtrar más rápido.</td></tr>` : '');
@@ -737,8 +759,12 @@ class NexusApp {
         const tx = txs[i];
         for (const it of (tx.items || [])) {
           if (NexusSafety.sku(it.sku) === targetSku) continue;
-          const itemGrams = Number(it.pieceWeight || 0) > 0 ? Number(it.pieceWeight) : Number(it.qty ?? it.quantity ?? 0);
-          if (Math.abs(itemGrams - targetGrams) <= 0.015) {
+          const qVal = Number(it.qty ?? it.quantity ?? 0);
+          const pwVal = Number(it.pieceWeight || 0);
+          const itemGrams = it.measureType === 'Unidades'
+            ? (String(it.unit || '').toLowerCase() === 'u.' ? (pwVal > 0 ? pwVal * qVal : 0) : qVal)
+            : qVal;
+          if (itemGrams > 0.05 && Math.abs(itemGrams - targetGrams) <= 0.015) {
             sameWeightSales.push({ tx, item: it, grams: itemGrams });
             break;
           }
@@ -780,7 +806,7 @@ class NexusApp {
     const info = this.computeInventoryCrossMatches(p);
     panel.style.display = 'block';
     const sistersHtml = info.soldSisters.length
-      ? info.soldSisters.map(({ product: s, tx }) => `<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:4px 0; border-bottom:1px dashed var(--border-color); flex-wrap:wrap;"><span><b>SKU ${this.escapeHtml(s.sku)}</b> (${this.escapeHtml(s.name)}) — ${tx ? `Vendido en <b>${this.escapeHtml(tx.id)}</b> el ${this.escapeHtml(tx.date || '')} (${this.escapeHtml(tx.cashier || '')})` : 'Sin venta reciente en historial'}</span><button type="button" class="btn btn-secondary btn-sm" onclick="app.confirmInventoryCrossMatch('${this.escapeHtml(p.id)}','${this.escapeHtml(s.sku)}')">🔄 Confirmar cruce</button></div>`).join('')
+      ? info.soldSisters.map(({ product: s, tx }) => `<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:4px 0; border-bottom:1px dashed var(--border-color); flex-wrap:wrap;"><span><b>SKU ${this.escapeHtml(s.sku)}</b> (${this.escapeHtml(s.name)}) — ${tx ? `Vendido en <b>${this.escapeHtml(tx.id)}</b> el ${this.escapeHtml(tx.date || '')} (${this.escapeHtml(tx.cashier || '')})` : 'Sin venta reciente en historial'}</span><button type="button" class="btn btn-secondary btn-sm" onclick="app.confirmInventoryCrossMatch(${this.escapeJsArg(p.id)},${this.escapeJsArg(s.sku)})">🔄 Confirmar cruce</button></div>`).join('')
       : '<div style="color:var(--text-muted);">Sin hermanas del mismo nombre en Stock 0.</div>';
     const weightHtml = info.sameWeightSales.length
       ? info.sameWeightSales.map(({ tx, item, grams }) => `<div>• <b>${this.escapeHtml(tx.id)}</b> (${this.escapeHtml(tx.date || '')}, ${this.escapeHtml(tx.cashier || '')}) vendió SKU <b>${this.escapeHtml(item.sku)}</b> (${this.escapeHtml(item.name || '')}) — ${grams.toFixed(2)} g</div>`).join('')
@@ -842,7 +868,7 @@ class NexusApp {
             <td><strong>${this.escapeHtml(p.sku)}</strong><br><span style="font-size:0.7rem; color:var(--text-muted);">${this.escapeHtml(this.getInventoryCategoryLabel(p))}</span></td>
             <td><strong>${this.escapeHtml(p.name)}</strong><br><span style="font-size:0.72rem; color:var(--text-muted);">Peso ref: ${Number(p.pieceWeight || p.weight || 0).toFixed(2)} g</span></td>
             <td style="font-size:0.76rem;">${causeText}</td>
-            <td style="text-align:right;"><button type="button" class="btn btn-primary btn-sm" onclick="app.markInventorySurplus('${this.escapeHtml(p.id)}')">📦 Marcar Sobrante</button></td>
+            <td style="text-align:right;"><button type="button" class="btn btn-primary btn-sm" onclick="app.markInventorySurplus(${this.escapeJsArg(p.id)})">📦 Marcar Sobrante</button></td>
           </tr>`;
         }).join('');
       }
@@ -851,9 +877,14 @@ class NexusApp {
     if (surpEl) {
       const surpluses = this._invModeSurpluses || [];
       surpEl.innerHTML = surpluses.length
-        ? `<div style="font-weight:700; font-size:0.82rem; margin-bottom:6px;">📦 Sobrantes físicos registrados en esta sesión (${surpluses.length}):</div>${surpluses.map(s => `<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:4px 0; border-bottom:1px dashed var(--border-color); font-size:0.78rem;"><span><b>SKU ${this.escapeHtml(s.sku || s.key)}</b> — ${this.escapeHtml(s.productName || 'Sin nombre')} (${Number(s.actualGrams ?? 0).toFixed(2)} g)${s.note ? ` · 📝 ${this.escapeHtml(s.note)}` : ''}</span><span style="color:var(--text-muted);">${this.escapeHtml(s.updatedByName || '')}</span></div>`).join('')}`
+        ? `<div style="font-weight:700; font-size:0.82rem; margin-bottom:6px;">📦 Sobrantes físicos registrados en esta sesión (${surpluses.length}):</div>${surpluses.map(s => `<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:4px 0; border-bottom:1px dashed var(--border-color); font-size:0.78rem; flex-wrap:wrap;"><span><b>SKU ${this.escapeHtml(s.sku || s.key)}</b> — ${this.escapeHtml(s.productName || 'Sin nombre')} (${Number(s.actualGrams ?? 0).toFixed(2)} g)${s.note ? ` · 📝 ${this.escapeHtml(s.note)}` : ''}</span><span style="display:flex; align-items:center; gap:8px;"><span style="color:var(--text-muted);">${this.escapeHtml(s.updatedByName || '')}</span><button type="button" class="btn btn-secondary btn-sm" style="padding:2px 7px;" title="Quitar sobrante" onclick="app.removeInventorySurplus(${this.escapeJsArg(s.key)})">🗑️ Quitar</button></span></div>`).join('')}`
         : '<span style="font-size:0.78rem; color:var(--text-muted);">Aún no hay sobrantes físicos marcados en esta sesión.</span>';
     }
+  }
+
+  removeInventorySurplus(surplusKey) {
+    if (!surplusKey) return;
+    this.saveInventoryMark(null, 'pending', { key: surplusKey });
   }
 
   markInventorySurplus(productId) {
@@ -862,12 +893,13 @@ class NexusApp {
     const defaultG = Number(p.pieceWeight || p.weight || 0) || '';
     const gStr = typeof prompt === 'function' ? prompt(`Peso físico (g) encontrado para SKU ${p.sku} (${p.name}):`, String(defaultG)) : String(defaultG);
     if (gStr === null) return;
+    const parsedG = Number(String(gStr).trim().replace(',', '.'));
     const note = typeof prompt === 'function' ? prompt('Observación del sobrante (ej: Sigue en vitrina tras factura TX-...):', '') : '';
     if (note === null) return;
     this.saveInventoryMark(p.id, 'surplus', {
       sku: p.sku,
       productName: p.name,
-      actualGrams: Number(gStr) || 0,
+      actualGrams: Number.isFinite(parsedG) ? parsedG : 0,
       note: String(note || '').trim()
     });
   }
@@ -879,10 +911,11 @@ class NexusApp {
     if (name === null) return;
     const gStr = typeof prompt === 'function' ? prompt('Peso físico en gramos (g):', '0') : '0';
     if (gStr === null) return;
+    const parsedG = Number(String(gStr).trim().replace(',', '.'));
     this.saveInventoryMark(null, 'surplus', {
       sku: String(sku).trim(),
       productName: String(name || 'Prenda sin registro en BD').trim(),
-      actualGrams: Number(gStr) || 0,
+      actualGrams: Number.isFinite(parsedG) ? parsedG : 0,
       note: 'Sobrante físico sin coincidencia activa en BD'
     });
   }
@@ -920,7 +953,7 @@ class NexusApp {
         <div class="box"><small>SOFTWARE ACTIVO</small><strong>${totals.softwareCount} pzs (${fmtG(totals.softwareGrams)})</strong></div>
         <div class="box"><small>VERIFICADOS ✅</small><strong>${totals.verifiedCount} pzs (${fmtG(totals.verifiedGrams)})</strong></div>
         <div class="box"><small>FALTANTES ❌</small><strong>${totals.missingCount} pzs (${fmtG(totals.missingGrams)})</strong></div>
-        <div class="box"><small>CRUCES / NOTAS 🔄</small><strong>${totals.crossCount + totals.noteCount} pzs</strong></div>
+        <div class="box"><small>CRUCES / NOTAS 🔄</small><strong>${totals.crossCount + totals.noteCount} pzs (${fmtG(totals.crossGrams)})</strong></div>
         <div class="box"><small>SOBRANTES 📦</small><strong>${totals.surplusCount} pzs (${fmtG(totals.surplusGrams)})</strong></div>
       </div>
       <h2>Cuadre por Categoría (Gramos)</h2>
@@ -930,8 +963,8 @@ class NexusApp {
       <table><thead><tr><th>SKU</th><th>Categoría</th><th>Producto</th><th>Peso / Stock</th><th>Nota</th></tr></thead>
       <tbody>${missingRows.length ? missingRows.map(p => `<tr><td>${this.escapeHtml(p.sku)}</td><td>${this.escapeHtml(this.getInventoryCategoryLabel(p))}</td><td>${this.escapeHtml(p.name)}</td><td>${fmtG(this.getInventoryProductGrams(p))}</td><td>${this.escapeHtml(entries[p.id]?.note || '')}</td></tr>`).join('') : '<tr><td colspan="5">Sin faltantes marcados.</td></tr>'}</tbody></table>
       <h2>Cruces y Novedades (${crossRows.length})</h2>
-      <table><thead><tr><th>SKU</th><th>Producto</th><th>Estado</th><th>Detalle</th></tr></thead>
-      <tbody>${crossRows.length ? crossRows.map(p => `<tr><td>${this.escapeHtml(p.sku)}</td><td>${this.escapeHtml(p.name)}</td><td>${this.escapeHtml(entries[p.id]?.status || '')}</td><td>${this.escapeHtml(entries[p.id]?.note || '')}</td></tr>`).join('') : '<tr><td colspan="4">Sin cruces ni novedades.</td></tr>'}</tbody></table>
+      <table><thead><tr><th>SKU</th><th>Producto</th><th>Estado</th><th>Cruce SKU</th><th>Detalle</th></tr></thead>
+      <tbody>${crossRows.length ? crossRows.map(p => `<tr><td>${this.escapeHtml(p.sku)}</td><td>${this.escapeHtml(p.name)}</td><td>${this.escapeHtml(entries[p.id]?.status || '')}</td><td>${this.escapeHtml(entries[p.id]?.crossSku || '—')}</td><td>${this.escapeHtml(entries[p.id]?.note || '')}</td></tr>`).join('') : '<tr><td colspan="5">Sin cruces ni novedades.</td></tr>'}</tbody></table>
       <h2>Sobrantes Físicos Encontrados en Stock 0 (${surpluses.length})</h2>
       <table><thead><tr><th>SKU</th><th>Producto</th><th>Peso Físico</th><th>Observación</th></tr></thead>
       <tbody>${surpluses.length ? surpluses.map(s => `<tr><td>${this.escapeHtml(s.sku || s.key)}</td><td>${this.escapeHtml(s.productName || '')}</td><td>${fmtG(s.actualGrams || 0)}</td><td>${this.escapeHtml(s.note || '')}</td></tr>`).join('') : '<tr><td colspan="4">Sin sobrantes registrados.</td></tr>'}</tbody></table>
