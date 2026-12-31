@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8">
-  <meta name="nexus-release" content="development">
+  <meta name="nexus-release" content="4102f178d6b0444c33f178ec0cc1d25b051ed6d7">
   <!-- SEO & Social -->
   <meta name="description" content="Charles Joyas SAS — Sistema POS, Inventario, Taller y ERP para joyería. Control de ventas, compras, créditos y reportes financieros en tiempo real.">
   <meta name="robots" content="noindex, nofollow">
@@ -567,7 +567,7 @@
           <div class="sub-view-pane" id="pane-dashboard-inicio">
             <div class="section-header">
               <div>
-                <h1 class="section-title">Panorámica General</h1><button type="button" class="btn" onclick="app.openReconciliation()">Conciliación y auditoría</button>
+                <h1 class="section-title">Panorámica General</h1><button type="button" class="btn" onclick="app.openReconciliation()">Conciliación y auditoría</button><button type="button" class="btn btn-secondary" id="btn-open-telemetry-audit" style="display:none; margin-left:6px;" onclick="app.openTelemetryAudit()">🛡️ Bitácora Forense</button>
                 <p class="section-subtitle">Métricas en tiempo real, ingresos y rendimiento general de caja.</p>
               </div>
               <button class="btn btn-secondary text-sm" onclick="app.refreshDashboardKPIs()">🔄 Actualizar KPIs</button>
@@ -2881,6 +2881,13 @@
                   </div>
                 </form>
               </div>
+              <div class="card" id="superadmin-telemetry-card" style="display:none; max-width:550px; margin-top:1.25rem; border:1px solid rgba(217,119,6,0.35);">
+                <h3 style="margin-top:0; margin-bottom:0.35rem; font-size:1.05rem;">🛡️ Bitácora Forense &amp; Telemetría (Solo Super Admin)</h3>
+                <p style="color:var(--text-muted); font-size:0.84rem; margin-top:0; margin-bottom:0.9rem;">
+                  Consulta intentos de venta fallidos, productos retirados del carrito sin cobrar, ediciones de catálogo (antes/después), uso de lotes y sesiones.
+                </p>
+                <button type="button" class="btn btn-secondary" onclick="app.openTelemetryAudit()">🛡️ Abrir Bitácora Forense</button>
+              </div>
             </div>
           </div>
         </section>
@@ -3317,6 +3324,10 @@
               </div>
             </div>
           </div>
+        </div>
+
+        <div id="pos-add-bulk-lot-warning" style="display:none; margin-bottom:0.9rem; padding:0.65rem 0.85rem; background:#FEF2F2; border:1px solid #FCA5A5; border-radius:6px; color:#991B1B; font-size:0.78rem; font-weight:700; line-height:1.35;">
+          ⚠️ CÓDIGO DE LOTE: Prohibido usar este código si la pieza tiene etiqueta/SKU individual. Si tiene código propio, búscala por su SKU.
         </div>
 
         <form id="pos-add-to-cart-form" onsubmit="event.preventDefault(); app.confirmAddToCartFromModal();">
@@ -5999,6 +6010,75 @@
   <div class="modal-backdrop" id="reconciliation-action-modal"><div class="modal-card" style="max-width:800px; max-height:90vh; overflow:hidden;"><div class="modal-header"><h3 id="reconciliation-action-title">Conciliar registro</h3><button class="modal-close-btn" onclick="app.closeModal('reconciliation-action-modal')">×</button></div><form onsubmit="event.preventDefault(); app.submitReconciliationAction()"><div class="modal-body"><div id="reconciliation-action-fields"></div><label>Soporte verificable (recibo, factura, respaldo)</label><input class="form-control" id="reconciliation-reference" required><label>Motivo de la corrección</label><textarea class="form-control" id="reconciliation-reason" required></textarea></div><div class="modal-footer"><button type="submit" class="btn btn-primary">Guardar conciliación documentada</button></div></form></div></div>
 
   <div class="modal-backdrop" id="audit-history-modal"><div class="modal-card" style="max-width:1050px; max-height:90vh; overflow:hidden;"><div class="modal-header"><h3>Historial de correcciones</h3><button class="modal-close-btn" onclick="app.closeModal('audit-history-modal')">×</button></div><div class="modal-body" style="overflow:auto;"><p>Esta consulta no modifica los registros del negocio. Los valores originales se cargan al seleccionar un detalle.</p><div id="audit-summary-list"></div><h4>Valores originales y corregidos</h4><pre id="audit-entry-details" style="white-space:pre-wrap; overflow-wrap:anywhere; max-height:45vh; overflow:auto;"></pre></div></div></div>
+
+  <div class="modal-backdrop" id="telemetry-audit-modal" style="z-index:15050;">
+    <div class="modal-card" style="max-width:1080px; width:calc(100% - 24px); max-height:92vh; display:flex; flex-direction:column;">
+      <div class="modal-header">
+        <div>
+          <h3 style="margin:0;">🛡️ Bitácora Forense &amp; Telemetría</h3>
+          <p class="modal-subtitle" style="margin-top:2px;">Registro inmutable en colección aparte (no afecta ventas ni inventario).</p>
+        </div>
+        <button type="button" class="modal-close-btn" onclick="app.closeModal('telemetry-audit-modal')">&times;</button>
+      </div>
+      <div class="modal-body" style="overflow-y:auto; min-width:0;">
+        <div id="tel-stats-row" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(150px,1fr)); gap:8px; margin-bottom:12px;"></div>
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(145px,1fr)); gap:8px; margin-bottom:12px; align-items:end;">
+          <div>
+            <label class="text-xs font-bold">SKU / Código</label>
+            <input type="text" id="tel-filter-sku" class="form-control" placeholder="Ej: 891, 961, 1265" onkeydown="if(event.key==='Enter'){event.preventDefault();app.loadTelemetryAudit();}">
+          </div>
+          <div>
+            <label class="text-xs font-bold">Trabajador / Cajero</label>
+            <input type="text" id="tel-filter-actor" class="form-control" placeholder="Nombre" onkeydown="if(event.key==='Enter'){event.preventDefault();app.loadTelemetryAudit();}">
+          </div>
+          <div>
+            <label class="text-xs font-bold">Categoría</label>
+            <select id="tel-filter-category" class="form-select">
+              <option value="ALL">Todos los eventos</option>
+              <option value="failure">Cobros Fallidos / Rechazos</option>
+              <option value="cart">Carrito sin Cobrar / Quitar</option>
+              <option value="catalog">Ediciones de Catálogo</option>
+              <option value="bulk_lot">Uso de Lotes (1265/1266/cad)</option>
+              <option value="sale">Ventas Exitosas</option>
+              <option value="shift">Turnos de Caja</option>
+              <option value="auth">Sesiones / Login</option>
+              <option value="print">Impresiones Ticket</option>
+            </select>
+          </div>
+          <div>
+            <label class="text-xs font-bold">Desde</label>
+            <input type="date" id="tel-filter-from" class="form-control">
+          </div>
+          <div>
+            <label class="text-xs font-bold">Hasta</label>
+            <input type="date" id="tel-filter-to" class="form-control">
+          </div>
+          <div style="display:flex; gap:6px;">
+            <button type="button" class="btn btn-primary" style="flex:1;" onclick="app.loadTelemetryAudit()">🔍 Consultar</button>
+          </div>
+        </div>
+        <div style="overflow-x:auto; max-height:46vh; border:1px solid var(--border-color); border-radius:8px;">
+          <table class="data-table" style="width:100%; font-size:0.82rem;">
+            <thead>
+              <tr>
+                <th>Fecha y Hora</th>
+                <th>Trabajador</th>
+                <th>Tipo</th>
+                <th>SKU(s)</th>
+                <th>Detalle Forense</th>
+              </tr>
+            </thead>
+            <tbody id="tel-events-tbody">
+              <tr><td colspan="5" style="text-align:center; padding:1.5rem; color:var(--text-muted);">Presiona Consultar para cargar eventos.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div class="modal-footer" style="display:flex; justify-content:flex-end; gap:8px;">
+        <button type="button" class="btn btn-secondary" onclick="app.closeModal('telemetry-audit-modal')">Cerrar</button>
+      </div>
+    </div>
+  </div>
 
   <!-- defer: scripts download in parallel with HTML parsing, execute in order after DOM is ready -->
   <div class="modal-backdrop" id="push-notifications-modal" role="dialog" aria-modal="true" aria-labelledby="push-title">

@@ -5,6 +5,17 @@
   const round = (value, decimals = 6) => Math.round((Number(value) + Number.EPSILON) * 10 ** decimals) / 10 ** decimals;
   const weight = p => Number(p.pieceWeight ?? p.weight ?? 0);
   const isPesaje = p => (p.measureType || 'Pesaje') === 'Pesaje';
+  const validUnitSaleQuantity = (product, qty) => {
+    if (isPesaje(product)) return true;
+    const q = Number(qty);
+    if (!Number.isFinite(q) || q <= 0) return false;
+    const w = weight(product);
+    if (w > 0) {
+      const units = q / w;
+      return units >= 0.9999 && Math.abs(units - Math.round(units)) <= 1e-4;
+    }
+    return q >= 1 && Math.abs(q - Math.round(q)) <= 1e-6;
+  };
   const sku = value => String(value || '').trim().toLowerCase().replace(/^0+(?=\d)/, '');
   function categoryFor(product, categories = []) {
     const normalize = value => String(value || '').trim().toLowerCase();
@@ -80,7 +91,11 @@
     const oldWeight = Number(item.pieceWeight ?? weight(product));
     if (Math.abs(oldWeight - weight(product)) > 0.000001) throw new Error('Cambió el peso por pieza. La reversión necesita revisión manual.');
     // Legacy unit sales stored gram quantities even when their unit label was u.
-    return oldWeight > 0 ? round(q / oldWeight) : q;
+    if (oldWeight > 0) {
+      const ratio = q / oldWeight;
+      return Math.abs(ratio - Math.round(ratio)) <= 1e-4 ? Math.round(ratio) : round(ratio);
+    }
+    return q;
   }
   function historicalCost(item) {
     if (Number.isFinite(item.cogsTotal) && item.cogsTotal >= 0) return item.cogsTotal;
@@ -120,7 +135,7 @@
     const lot=isChainLot(product)||po.inventoryMode==='chainLot';
     return {extra,lot,measureType,quantity,pieceWeight:extra?0:pieceWeight,grams:extra?0:measureType==='Pesaje'?quantity:round(quantity*pieceWeight),editable:!!product&&!extra&&!lot&&product.id===po.productId};
   }
-  const api = { factor, round, weight, isPesaje, sku, replenishment, restoreQuantity, historicalCost, isChainLot, assertLot, lotMovement, lotItem, categoryFor, isExtraCategory, isExtraInventory, isArchivedProduct, physicalGrams, productValue, inventoryMetrics, purchaseWeightInfo, isScrapGold, scrapCategoryTotals, validScrapWeight, parseGramInput };
+  const api = { factor, round, weight, isPesaje, validUnitSaleQuantity, sku, replenishment, restoreQuantity, historicalCost, isChainLot, assertLot, lotMovement, lotItem, categoryFor, isExtraCategory, isExtraInventory, isArchivedProduct, physicalGrams, productValue, inventoryMetrics, purchaseWeightInfo, isScrapGold, scrapCategoryTotals, validScrapWeight, parseGramInput };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.NexusSafety = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

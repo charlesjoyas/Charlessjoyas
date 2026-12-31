@@ -103,7 +103,11 @@ class NexusApp {
 
   async runMutation(handler) {
     if (this._mutationActive) { this.showToast('Espera a que termine la operación actual.', 'warning'); return false; }
-    if (this._requiresRefresh) { this.showToast('Consulta el estado actualizado antes de continuar. No repitas un cobro sin revisar el historial.', 'danger'); return false; }
+    if (this._requiresRefresh) {
+      this.trackTelemetry('POS_CHECKOUT_FAILED', { category: 'failure', severity: 'critical', skus: (this.cart || []).map(i => i.product?.sku).filter(Boolean), summary: 'Intento bloqueado por desincronización pendiente (_requiresRefresh)' });
+      this.showToast('Consulta el estado actualizado antes de continuar. No repitas un cobro sin revisar el historial.', 'danger');
+      return false;
+    }
     const previous = JSON.parse(JSON.stringify(this.data));
     const cart = JSON.parse(JSON.stringify(this.cart || []));
     const confirmedAtStart = this._lastServerUpdatedAt;
@@ -126,6 +130,21 @@ class NexusApp {
       this.cart = saved ? [] : cart.map(ci => ({ ...ci, product: this.data.products.find(p => p.id === ci.product.id) || ci.product }));
       this.currentUser = this.data.users.find(u => u.id === this.currentUser?.id) || this.currentUser;
       try { this.syncAllModules(); this.renderCart(); } catch (_) {}
+      if (!saved) {
+        this.trackTelemetry('POS_CHECKOUT_FAILED', {
+          category: 'failure',
+          severity: 'critical',
+          skus: (cart || []).map(i => i.product?.sku).filter(Boolean),
+          statusCode: error.status || null,
+          error: error.message,
+          summary: `Operación/Cobro fallido: ${error.message}`,
+          details: {
+            saveFailed: Boolean(error.saveFailed),
+            items: (cart || []).map(i => ({ sku: i.product?.sku, name: i.product?.name, qty: i.qty, price: i.customPrice })),
+            total: (cart || []).reduce((s, i) => s + Math.round((Number(i.customPrice) || 0) * (Number(i.qty) || 0)), 0)
+          }
+        });
+      }
       this.showToast(saved ? 'La operación quedó guardada. Actualiza la pantalla para ver el resultado.' : `${error.message}${error.saveFailed ? ' No repitas un cobro sin revisar su estado.' : ''}`, saved ? 'warning' : 'danger');
       this.updateSafetyNotice();
       return false;
@@ -194,6 +213,104 @@ class NexusApp {
     if(summary)summary.textContent=`${this.reconciliationReport.issues.length} registros para revisar. Las notas de saldo inicial no significan pérdida de datos.`;
     if(host)host.innerHTML=`<table class="data-table"><thead><tr><th>Registro</th><th>Hallazgo</th><th>Acción</th></tr></thead><tbody>${this.reconciliationReport.issues.slice(0,100).map((issue,index)=>`<tr><td>${this.escapeHtml(issue.entityId)}</td><td>${this.escapeHtml(issue.message)}</td><td>${issue.action?`<button type="button" class="btn" onclick="app.openReconciliationAction(${index})">Conciliar con soporte</button>`:'Conservar / revisar soporte'}</td></tr>`).join('')}</tbody></table><p>Se muestran hasta 100 hallazgos. El informe descargable contiene todos. Al resolverlos, vuelve a abrir esta lista.</p>`;
     this.openModal('reconciliation-modal');
+  }
+
+  trackTelemetry(eventType, payload = {}) {
+    try {
+      // Never send telemetry HTTP calls in headless regression harnesses or unauthenticated state.
+      if (typeof window === 'undefined' || !window.location || !this.currentUser || typeof fetch !== 'function') return;
+      const body = {
+        eventType,
+        category: payload.category,
+        severity: payload.severity,
+        skus: payload.skus || (payload.sku ? [payload.sku] : []),
+        txId: payload.txId || null,
+        statusCode: payload.statusCode || null,
+        error: payload.error || null,
+        shiftId: this.data?.cashShiftLog?.shiftId || null,
+        summary: payload.summary || eventType,
+        details: payload.details || {}
+      };
+      const req = fetch('/api/telemetry', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Nexus-Client': 'stabilized-v1' },
+        body: JSON.stringify(body),
+        keepalive: true
+      });
+      if (req && typeof req.catch === 'function') req.catch(() => {});
+    } catch (_) {}
+  }
+
+  openTelemetryAudit() {
+    if (!this.isSuperAdminRole(this.currentUser?.role)) {
+      this.showToast('Solo Super Admin puede consultar la bitácora forense.', 'danger');
+      return;
+    }
+    this.openModal('telemetry-audit-modal');
+    this.loadTelemetryAudit();
+  }
+
+  async loadTelemetryAudit() {
+    if (!this.isSuperAdminRole(this.currentUser?.role)) return;
+    const tbody = document.getElementById('tel-events-tbody');
+    const statsEl = document.getElementById('tel-stats-row');
+    if (tbody) tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; padding:1.25rem; color:var(--text-muted);">Cargando bitácora...</td></tr>';
+    try {
+      const params = new URLSearchParams();
+      const sku = document.getElementById('tel-filter-sku')?.value?.trim() || '';
+      const actor = document.getElementById('tel-filter-actor')?.value?.trim() || '';
+      const category = document.getElementById('tel-filter-category')?.value || 'ALL';
+      const from = document.getElementById('tel-filter-from')?.value || '';
+      const to = document.getElementById('tel-filter-to')?.value || '';
+      if (sku) params.set('sku', sku);
+      if (actor) params.set('actor', actor);
+      if (category && category !== 'ALL') params.set('category', category);
+      if (from) params.set('from', from);
+      if (to) params.set('to', to);
+      params.set('limit', '150');
+
+      const res = await fetch(`/api/telemetry?${params.toString()}`, { cache: 'no-store' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'No se pudo cargar la bitácora.');
+
+      const st = data.stats || {};
+      if (statsEl) {
+        statsEl.innerHTML = `
+          <div style="background:#fef2f2; border:1px solid #fecaca; border-radius:6px; padding:8px 10px;"><div style="font-size:0.7rem; font-weight:700; color:#991b1b;">COBROS FALLIDOS / CRÍTICOS</div><div style="font-size:1.15rem; font-weight:800; color:#7f1d1d;">${st.failures || 0}</div></div>
+          <div style="background:#fffbeb; border:1px solid #fcd34d; border-radius:6px; padding:8px 10px;"><div style="font-size:0.7rem; font-weight:700; color:#92400e;">QUITADOS DEL CARRITO</div><div style="font-size:1.15rem; font-weight:800; color:#78350f;">${st.cartAbandons || 0}</div></div>
+          <div style="background:#eff6ff; border:1px solid #bfdbfe; border-radius:6px; padding:8px 10px;"><div style="font-size:0.7rem; font-weight:700; color:#1e40af;">EDICIONES DE CATÁLOGO</div><div style="font-size:1.15rem; font-weight:800; color:#1e3a8a;">${st.catalogDiffs || 0}</div></div>
+          <div style="background:#f5f3ff; border:1px solid #ddd6fe; border-radius:6px; padding:8px 10px;"><div style="font-size:0.7rem; font-weight:700; color:#5b21b6;">USO CÓDIGOS DE LOTE</div><div style="font-size:1.15rem; font-weight:800; color:#4c1d95;">${st.bulkLotUses || 0}</div></div>
+        `;
+      }
+      const events = data.events || [];
+      if (!tbody) return;
+      if (events.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; padding:1.5rem; color:var(--text-muted);">Sin eventos para los filtros seleccionados.</td></tr>';
+        return;
+      }
+      const sevStyle = {
+        critical: 'background:#fee2e2; color:#991b1b;',
+        warn: 'background:#fef3c7; color:#92400e;',
+        info: 'background:#e0f2fe; color:#075985;'
+      };
+      tbody.innerHTML = events.map(ev => {
+        const dt = ev.timestamp ? new Date(ev.timestamp).toLocaleString('es-CO', { dateStyle: 'short', timeStyle: 'medium' }) : (ev.isoDate || '-');
+        const skuBadges = (ev.skus || []).map(s => `<span class="badge" style="background:var(--canvas-bg); border:1px solid var(--border-color); margin:1px; font-size:0.72rem;">${this.escapeHtml(String(s))}</span>`).join(' ') || '—';
+        const extraDiffs = Array.isArray(ev.details?.diffs) && ev.details.diffs.length
+          ? `<div style="margin-top:3px; font-size:0.74rem; color:#92400e;">${ev.details.diffs.map(d => `${this.escapeHtml(d.field)}: <b>${this.escapeHtml(String(d.before))}</b> → <b>${this.escapeHtml(String(d.after))}</b>`).join(' · ')}</div>`
+          : '';
+        const errHtml = ev.error ? `<div style="margin-top:2px; font-size:0.74rem; color:#b91c1c;">Error (${this.escapeHtml(String(ev.statusCode || ''))}): ${this.escapeHtml(ev.error)}</div>` : '';
+        return `<tr>
+          <td style="white-space:nowrap; font-size:0.76rem;">${this.escapeHtml(dt)}</td>
+          <td><strong>${this.escapeHtml(ev.actorName || '-')}</strong><br><span style="font-size:0.7rem; color:var(--text-muted);">${this.escapeHtml(ev.actorRole || '')}</span></td>
+          <td><span class="badge" style="${sevStyle[ev.severity] || sevStyle.info} font-size:0.72rem;">${this.escapeHtml(ev.eventType)}</span></td>
+          <td>${skuBadges}</td>
+          <td>${this.escapeHtml(ev.summary || '')}${extraDiffs}${errHtml}</td>
+        </tr>`;
+      }).join('');
+    } catch (err) {
+      if (tbody) tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; padding:1.25rem; color:#dc2626;">${this.escapeHtml(err.message || 'Error consultando telemetría.')}</td></tr>`;
+    }
   }
 
   exportReconciliationReport() {
@@ -1429,6 +1546,7 @@ class NexusApp {
   }
 
   async printTicket() {
+    this.trackTelemetry('RECEIPT_PRINT', { category: 'print', severity: 'info', summary: 'Impresión de comprobante/ticket' });
     const receiptBody = document.getElementById('receipt-modal-body');
     if (!receiptBody) {
       window.print();
@@ -2069,6 +2187,12 @@ class NexusApp {
     if (storePill) {
       storePill.textContent = `Sucursal Central - Operador: ${this.currentUser.name} (${this.currentUser.role})`;
     }
+
+    const superRole = this.isSuperAdminRole(this.currentUser?.role);
+    const telNavBtn = document.getElementById('btn-open-telemetry-audit');
+    if (telNavBtn) telNavBtn.style.display = superRole ? 'inline-flex' : 'none';
+    const telSecCard = document.getElementById('superadmin-telemetry-card');
+    if (telSecCard) telSecCard.style.display = superRole ? 'block' : 'none';
 
     if (roleEl) {
       const role = this.currentUser.role || 'Usuario';
@@ -29090,10 +29214,17 @@ class NexusApp {
       lotUnits.value = isLot ? (existing?.unitCount || 1) : '';
       lotUnits.max = isLot ? String(p.stockUnits || 0) : '';
     }
+    const bulkWarnEl = document.getElementById('pos-add-bulk-lot-warning');
+    if (bulkWarnEl) {
+      const skuNorm = NexusSafety.sku(p.sku);
+      const isGenericLot = !NexusSafety.isChainLot(p) && (['1265', '1266', 'cad 001'].includes(skuNorm) || (isPesaje && /\blote\b/i.test(p.name || '')));
+      bulkWarnEl.style.display = isGenericLot ? 'block' : 'none';
+    }
     if (elQtyInput) {
       if (elQtyInput.dataset) elQtyInput.dataset.plainDecimal = String(isLot||NexusSafety.isScrapGold(p));
       elQtyInput.value = isLot ? (existing ? String(existing.qty) : '') : this.formatNumberWithCommas(defaultQty, isPesaje || isUnitWithWeight);
       elQtyInput.max = maxAvailableQty;
+      elQtyInput.readOnly = !isPesaje && stockNum <= 1;
     }
     if (elUnitBadge) elUnitBadge.textContent = unit;
     if (elMaxStockHint) {
@@ -29397,6 +29528,10 @@ class NexusApp {
       this.showToast('Ingrese una cantidad válida mayor a 0', 'warning');
       return;
     }
+    if (!NexusSafety.validUnitSaleQuantity(p, qty)) {
+      this.showToast(isUnitWithWeight ? `Este producto es por Unidades: solo permite piezas completas (${pWeight} g/u).` : 'Este producto es por Unidades: solo permite cantidades enteras.', 'warning');
+      return;
+    }
     if (qty > maxStock) {
       this.showToast(`La cantidad supera el stock disponible (${maxStock} ${unit})`, 'warning');
       return;
@@ -29422,7 +29557,15 @@ class NexusApp {
       this.renderCart();
       return;
     }
+    const oldPrice = item.customPrice;
     item.customPrice = Math.round(val);
+    this.trackTelemetry('POS_PRICE_EDIT', {
+      category: 'cart',
+      severity: Number(item.product?.cost) > 0 && item.customPrice < Number(item.product.cost) ? 'warn' : 'info',
+      sku: item.product?.sku,
+      summary: `Precio editado en carrito SKU ${item.product?.sku} (${item.product?.name}): ${this.formatCurrency(oldPrice || 0)} → ${this.formatCurrency(item.customPrice)}`,
+      details: { oldPrice: oldPrice || 0, newPrice: item.customPrice, cost: Number(item.product?.cost) || 0 }
+    });
     this.renderCart();
     this.showToast(`Precio actualizado: ${item.product.name} a ${this.formatCurrency(item.customPrice)}`, 'info');
   }
@@ -29470,6 +29613,11 @@ class NexusApp {
       return false;
     }
 
+    if (qty !== null && !NexusSafety.validUnitSaleQuantity(product, qty)) {
+      this.showToast(`"${product.name}" es por Unidades y solo permite piezas completas.`, 'warning');
+      return false;
+    }
+
     if (existing) {
       if (qty !== null) {
         if (qty > maxStock) {
@@ -29503,6 +29651,27 @@ class NexusApp {
       });
     }
     if (NexusSafety.isChainLot(product)) this.cart.find(i => i.product.id === productId).unitCount = unitCount;
+    const addedItem = this.cart.find(i => i.product.id === productId);
+    const skuNormAdded = NexusSafety.sku(product.sku);
+    const isBulkSku = !NexusSafety.isChainLot(product) && (['1265', '1266', 'cad 001', '2026', '2027'].includes(skuNormAdded) || (isPesaje && /\blote\b/i.test(product.name || '')));
+    const costVal = Number(product.cost || 0);
+    if (isBulkSku) {
+      this.trackTelemetry('POS_BULK_LOT_USED', {
+        category: 'bulk_lot',
+        severity: 'warn',
+        sku: product.sku,
+        summary: `Código de lote agregado al carrito: SKU ${product.sku} (${product.name}) × ${addedItem?.qty} ${unit} a ${this.formatCurrency(resolvedPrice)}`,
+        details: { qty: addedItem?.qty, unit, price: resolvedPrice }
+      });
+    } else {
+      this.trackTelemetry('POS_CART_ADD', {
+        category: 'cart',
+        severity: costVal > 0 && resolvedPrice < costVal ? 'warn' : 'info',
+        sku: product.sku,
+        summary: `Agregado al carrito SKU ${product.sku} (${product.name}) × ${addedItem?.qty} ${unit} a ${this.formatCurrency(resolvedPrice)}`,
+        details: { qty: addedItem?.qty, unit, price: resolvedPrice, cost: costVal }
+      });
+    }
     this.renderCart();
     return true;
   }
@@ -29555,15 +29724,29 @@ class NexusApp {
     const roundPrec = 1000000;
 
     let val = NexusSafety.isScrapGold(cartItem.product)?NexusSafety.parseGramInput(rawValue):this.parseCleanNumber(rawValue);
-    if(NexusSafety.isScrapGold(cartItem.product)&&(!Number.isFinite(val)||val>0&&!NexusSafety.validScrapWeight(val))){this.showToast('Digita gramos con hasta seis decimales, sin separadores de miles.','warning');this.renderCart();return;}
+    if (NexusSafety.isScrapGold(cartItem.product) && (!Number.isFinite(val) || val > 0 && !NexusSafety.validScrapWeight(val))) { this.showToast('Digita gramos con hasta seis decimales, sin separadores de miles.', 'warning'); this.renderCart(); return; }
     if (isNaN(val) || val <= 0) {
       this.cart.splice(itemIndex, 1);
+    } else if (!NexusSafety.validUnitSaleQuantity(cartItem.product, val)) {
+      this.showToast(`"${cartItem.product.name}" es por Unidades y solo permite piezas completas.`, 'warning');
+      this.renderCart();
+      return;
     } else {
       if (val > maxStock) {
         this.showToast(`Ajustado al máximo disponible: ${maxStock} ${unit}`, 'warning');
         val = maxStock;
       }
+      const oldQty = cartItem.qty;
       cartItem.qty = Math.round(val * roundPrec) / roundPrec;
+      if (oldQty !== cartItem.qty) {
+        this.trackTelemetry('POS_CART_QTY_CHANGE', {
+          category: 'cart',
+          severity: 'info',
+          sku: cartItem.product?.sku,
+          summary: `Cantidad ajustada en carrito SKU ${cartItem.product?.sku}: ${oldQty} → ${cartItem.qty} ${unit}`,
+          details: { oldQty, newQty: cartItem.qty, unit }
+        });
+      }
     }
     this.renderCart();
   }
@@ -29572,6 +29755,13 @@ class NexusApp {
     const itemIndex = this.cart.findIndex(item => item.product.id === productId);
     if (itemIndex !== -1) {
       const removed = this.cart.splice(itemIndex, 1)[0];
+      this.trackTelemetry('POS_CART_REMOVE', {
+        category: 'cart',
+        severity: 'warn',
+        sku: removed.product?.sku,
+        summary: `Producto retirado del carrito sin cobrar: SKU ${removed.product?.sku} (${removed.product?.name}) × ${removed.qty}`,
+        details: { qty: removed.qty, price: this.getCartItemPrice(removed) }
+      });
       this.renderCart();
       this.showToast(`Producto quitado del carrito: ${removed.product.name}`, 'info');
     }
@@ -30384,6 +30574,7 @@ class NexusApp {
   async processPaymentSuccess() {
     if (this._isProcessingPayment) return;
     if (!this.currentUser || !this.hasPermission('pos', null)) {
+      this.trackTelemetry('POS_CHECKOUT_FAILED', { category: 'failure', severity: 'critical', skus: (this.cart || []).map(i => i.product?.sku).filter(Boolean), error: 'Sin permiso POS', summary: 'Intento de cobro bloqueado: rol sin permiso POS' });
       this.showToast('Acceso Denegado: Tu rol no tiene permisos para procesar cobros en el Punto de Venta.', 'danger');
       return;
     }
@@ -30394,6 +30585,7 @@ class NexusApp {
     }
 
     if (!this.data.cashShiftLog || this.data.cashShiftLog.status !== 'Abierto') {
+      this.trackTelemetry('POS_CHECKOUT_FAILED', { category: 'failure', severity: 'critical', skus: this.cart.map(i => i.product?.sku).filter(Boolean), error: 'Turno cerrado', summary: `Intento de cobro con turno CERRADO (${this.cart.length} ítem(s))` });
       this.showToast('Acción Bloqueada: El turno de caja se encuentra CERRADO. Abra un nuevo turno en "Arqueo de Caja" antes de registrar ventas.', 'danger');
       return;
     }
@@ -30426,7 +30618,13 @@ class NexusApp {
         }
         const soldQty = Number(cartItem.qty) || 0;
         if (!Number.isFinite(soldQty) || soldQty <= 0) {
+          this.trackTelemetry('POS_CHECKOUT_FAILED', { category: 'failure', severity: 'critical', sku: liveProd.sku, error: 'Cantidad inválida', summary: `Intento fallido de cobro SKU ${liveProd.sku}: cantidad inválida (${soldQty})` });
           this.showToast(`Cantidad inválida para "${liveProd.name}".`, 'warning');
+          return;
+        }
+        if (!NexusSafety.validUnitSaleQuantity(liveProd, soldQty)) {
+          this.trackTelemetry('POS_CHECKOUT_FAILED', { category: 'failure', severity: 'critical', sku: liveProd.sku, error: 'Fracción en producto por unidades', summary: `Intento bloqueado SKU ${liveProd.sku} (${liveProd.name}): cantidad fraccionada (${soldQty}) en producto por unidades` });
+          this.showToast(`"${liveProd.name}" es por Unidades y solo permite piezas completas.`, 'warning');
           return;
         }
         const isPesaje = (liveProd.measureType || 'Pesaje') === 'Pesaje';
@@ -30437,6 +30635,7 @@ class NexusApp {
         requestedUnitsByProdId.set(liveProd.id, nextAccum);
         const availStock = parseFloat(String(liveProd.stock || 0).replace(',', '.')) || 0;
         if (nextAccum > availStock + 0.000001) {
+          this.trackTelemetry('POS_CHECKOUT_FAILED', { category: 'failure', severity: 'critical', sku: liveProd.sku, error: 'Stock insuficiente', summary: `Intento fallido de cobro SKU ${liveProd.sku} (${liveProd.name}): stock ${availStock}, solicitado ${nextAccum}` });
           this.showToast(`Stock insuficiente para "${liveProd.name}". Disponible: ${availStock}, solicitado: ${nextAccum}.`, 'danger');
           return;
         }
